@@ -18,3 +18,10 @@ case "$(uname -s)" in
     fi
     ;;
 esac
+
+# tmux plugins (loaded from tmux.conf when present)
+plugin_dir="$HOME/.tmux/plugins"
+if command -v git >/dev/null 2>&1 && [[ ! -d "$plugin_dir/extrakto" ]]; then
+  mkdir -p "$plugin_dir"
+  git clone --depth 1 https://github.com/laktak/extrakto "$plugin_dir/extrakto"
+fi

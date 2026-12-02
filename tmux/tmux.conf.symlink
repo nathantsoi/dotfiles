@@ -49,8 +49,20 @@ set -g pane-border-format "#{pane_index} #{pane_title}"
 
 set -g status-interval 10     # redraw status line every 10 seconds
 
-# clear both screen and history
-bind -n C-l send-keys C-l \; run 'sleep 0.1' \; clear-history
+# vim-tmux-navigator: C-h/j/k/l move between vim splits and tmux panes.
+# Pairs with Plug 'christoomey/vim-tmux-navigator' in vimrc.
+is_vim="ps -o state= -o comm= -t '#{pane_tty}' | grep -iqE '^[^TXZ ]+ +(\\S+\\/)?g?(view|l?n?vim?x?|fzf)(diff)?$'"
+bind -n C-h if-shell "$is_vim" 'send-keys C-h' 'select-pane -L'
+bind -n C-j if-shell "$is_vim" 'send-keys C-j' 'select-pane -D'
+bind -n C-k if-shell "$is_vim" 'send-keys C-k' 'select-pane -U'
+# C-l: with no pane to the right, clear both screen and history as before
+bind -n C-l if-shell "$is_vim" 'send-keys C-l' {
+    if -F '#{pane_at_right}' { send-keys C-l ; run 'sleep 0.1' ; clear-history } { select-pane -R }
+}
+bind -T copy-mode-vi C-h select-pane -L
+bind -T copy-mode-vi C-j select-pane -D
+bind -T copy-mode-vi C-k select-pane -U
+bind -T copy-mode-vi C-l select-pane -R
 
 # activity
 set -g monitor-activity on
@@ -179,3 +191,10 @@ run 'cut -c3- ~/.tmux.conf | sh -s _apply_configuration'
 if-shell 'uname | grep -q Darwin' \
     'source-file ~/.tmux.conf.osx' \
     'if-shell "uname | grep -q CYGWIN" "source-file ~/.tmux.conf.cygwin" "source-file ~/.tmux.conf.linux"'
+
+# extrakto: prefix g opens an fzf picker over paths/URLs/words in the pane.
+# Installed by tmux/install.sh into ~/.tmux/plugins/extrakto.
+if-shell 'test -x ~/.tmux/plugins/extrakto/extrakto.tmux' {
+    set -g @extrakto_key g
+    run-shell ~/.tmux/plugins/extrakto/extrakto.tmux
+}

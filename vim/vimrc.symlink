@@ -24,6 +24,8 @@ Plug 'dart-lang/dart-vim-plugin'
 Plug 'tpope/vim-vinegar'
 " git
 Plug 'tpope/vim-fugitive'
+" seamless C-h/j/k/l between vim splits and tmux panes
+Plug 'christoomey/vim-tmux-navigator'
 " julia
 Plug 'JuliaEditorSupport/julia-vim'
 " rails / rb

@@ -347,3 +347,7 @@ export PATH
 
 # Added by Antigravity CLI installer
 export PATH="/home/ntsoi/.local/bin:$PATH"
+
+fpath+=~/.zfunc; autoload -Uz compinit; compinit
+
+zstyle ':completion:*' menu select
