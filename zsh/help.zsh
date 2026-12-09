@@ -21,7 +21,7 @@ Usage:
 Fast start:
   shell-help intro           Guided daily workflow
   reload!                    Reload Zsh cleanly (exec zsh -l)
-  z <partial-dir> / j        Jump with zoxide's frecency database (zi interactive)
+  z <partial-dir>            Jump with zoxide's frecency database (zi interactive)
   y                          Open Yazi file manager (cd on quit)
   lg                         Open Lazygit TUI (or Prefix+G in tmux)
   ff / rgi                   Fuzzy open file / live ripgrep -> $EDITOR
@@ -39,7 +39,7 @@ Shell walkthrough
    Right: non-zero exit code, Slurm job ID, pixi/conda/venv, AWS profile, duration, time.
 
 2. Move around & browse files
-   z src / j src             jump with zoxide (zi for interactive fzf picker)
+   z src                     jump with zoxide (zi for interactive fzf picker)
    y                         launch Yazi file manager (cd's to selected dir on exit)
    cdf                       fuzzy-select a directory with eza tree preview
    groot                     jump to current git repo root
@@ -114,8 +114,8 @@ Navigation & File Browsing
   -                          cd to previous directory
   up [n]                     cd up n levels
   mkcd <dir> / take <dir>    mkdir -p and cd into it
-  z <query> / j <query>      zoxide frecency jump
-  zi / ji                    interactive zoxide + fzf jump
+  z <query>                  zoxide frecency jump
+  zi                         interactive zoxide + fzf jump
   y                          Yazi file manager (updates shell CWD on quit)
   cdf                        fuzzy-select directory and cd into it
   groot                      cd to git repo root
@@ -172,11 +172,11 @@ EOF
 Modern CLI, Runtimes & AI
 
   ghostty                    GPU terminal with native SSH terminfo sync
-  starship                   Fast Rust prompt (Dracula Powerline + Slurm/Conda)
+  starship                   Fast Rust prompt (Catppuccin Mocha Powerline + Slurm/Conda)
   antidote                   Static Zsh plugin bundle (fzf-tab, autosuggestions, syntax)
   mise                       Unified runtime & rootless static CLI binary manager
   atuin                      Encrypted SQLite Zsh history (local-only; optional self-hosted sync)
-  zoxide                     Frecency cd replacement (z / zi / j)
+  zoxide                     Frecency cd replacement (z / zi)
   yazi / lazygit / sesh      Async file manager / Git TUI / tmux session manager
   nvim / vim                 Neovim Lua config (OSC 52, fzf-lua, oil) + Vim fallback
   eza / bat / rg / fd        Modern ls / cat / grep / find

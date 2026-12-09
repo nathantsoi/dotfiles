@@ -22,13 +22,11 @@ script/doctor
 
 You can pull up the built-in cheat sheet in any shell with `shell-help` (or `?`) and `shell-help intro`.
 
-### 1. Navigation & File Browsing (`z` vs `j`, `y`, `eza`)
+### 1. Navigation & File Browsing (`z`, `y`, `eza`)
 
-- **`z` vs `j` (and `zi` vs `ji`) — identical:**
-  - `z` is **Zoxide** (a fast Rust replacement for Oh My Zsh's `z`) that learns the directories you visit most ("frecency").
-  - `j` ("jump") is an alias (`alias j='z'`, `alias ji='zi'`) kept for `j` muscle memory.
-  - **`z foo`** / **`j foo`** jumps immediately to your top matching directory.
-  - **`zi`** / **`ji`** opens an interactive `fzf` picker over your Zoxide history.
+- **`z` / `zi` (Zoxide):** Fast Rust replacement for `cd` / Oh My Zsh's `z` that learns the directories you visit most ("frecency"):
+  - **`z foo`** jumps immediately to your top matching directory.
+  - **`zi`** opens an interactive `fzf` picker over your Zoxide history.
 - **`y` (Yazi file manager):** Fast TUI file browser with previews. Press `Enter` to open files, `z` inside Yazi to jump via Zoxide, **`q`** to quit and **`cd` your shell into the directory you navigated to** (or `Q` to quit without changing directory).
 - **`cdf`:** Fuzzy-find any subdirectory under `.` (with an `eza` tree preview) and `cd` into it.
 - **`groot`:** Jump straight to the root of the current Git repository.

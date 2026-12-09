@@ -57,12 +57,6 @@ if (( $+commands[lazygit] )); then
   alias lg='lazygit'
 fi
 
-# Zoxide smart directory jumping
-if (( $+commands[zoxide] )); then
-  alias j='z'
-  alias ji='zi'
-fi
-
 # Yazi file manager wrapper: changes shell CWD to the directory exited in Yazi
 if (( $+commands[yazi] )); then
   y() {
