@@ -1,0 +1,27 @@
+# Single source of truth for macOS system packages & casks.
+# Modern CLI binaries & runtimes are managed cross-platform by Mise (config/mise/config.toml).
+
+brew "antidote"
+brew "awscli"
+brew "bash"
+brew "cmake"
+brew "coreutils"
+brew "ffmpeg"
+brew "git"
+brew "gnu-sed"
+brew "grc"
+brew "imagemagick"
+brew "mise"
+brew "ncdu"
+brew "readline"
+brew "sqlite"
+brew "tmux"
+brew "tree"
+brew "vim"
+brew "watchman"
+brew "yt-dlp"
+brew "zsh"
+
+cask "ghostty"
+cask "font-jetbrains-mono-nerd-font"
+cask "miniforge"

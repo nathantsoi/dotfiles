@@ -1,0 +1,12 @@
+# Yazi file manager configuration -> ~/.config/yazi/yazi.toml
+
+[mgr]
+show_hidden = true
+sort_by = "alphabetical"
+sort_dir_first = true
+linemode = "size"
+
+[preview]
+tab_size = 2
+max_width = 1200
+max_height = 1200

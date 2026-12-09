@@ -1,0 +1,34 @@
+# Best-practice SSH configuration template (~/.ssh/config)
+# Copy non-secret structure to ~/.ssh/config and put private hosts, IPs,
+# ProxyJump chains, or port-knocking rules in ~/.ssh/config.local (chmod 600).
+#
+# Prefer Tailscale/WireGuard or SSH Bastion (`ProxyJump`) over manual port-knocking
+# shell functions. If a legacy host still requires port knocking, wrap it in a
+# local `Match host <name> exec "knock ..."` block inside ~/.ssh/config.local.
+
+Include ~/.ssh/config.local
+
+Host *
+    AddKeysToAgent yes
+    ServerAliveInterval 30
+    ServerAliveCountMax 3
+    ControlMaster auto
+    ControlPath ~/.ssh/cm-%C
+    ControlPersist 10m
+    Compression yes
+
+# Example HPC cluster behind a bastion / login jump host:
+# Host hpc-login
+#     HostName login.cluster.example.edu
+#     User your_username
+#     IdentityFile ~/.ssh/id_ed25519
+#     # Optional: tunnel self-hosted Atuin sync from your master Mac to remote clients
+#     # RemoteForward 8888 127.0.0.1:8888
+#
+# Host hpc-node-*
+#     ProxyJump hpc-login
+#     User your_username
+#     IdentityFile ~/.ssh/id_ed25519
+#     # RemoteForward 8888 127.0.0.1:8888
+#     # If a remote host lacks Ghostty terminfo despite shell-integration:
+#     # SetEnv TERM=xterm-256color

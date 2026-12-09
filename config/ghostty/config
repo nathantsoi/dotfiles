@@ -1,0 +1,42 @@
+# Ghostty configuration (macOS & Linux) -> ~/.config/ghostty/config
+# Reload live with Ctrl+Shift+, (Linux) or Cmd+Shift+, (macOS).
+
+theme = Catppuccin Mocha
+
+# Ensure ANSI bright-black / bold-black comments & dim CLI output are clearly readable
+bold-is-bright = true
+palette = 8=#7f849c
+
+# Typography (JetBrainsMono Nerd Font + built-in Ghostty symbol fallback)
+font-family = JetBrainsMono Nerd Font
+font-size = 14
+font-thicken = true
+
+# Window ergonomics
+window-padding-x = 10
+window-padding-y = 8
+window-padding-balance = true
+confirm-close-surface = false
+
+# macOS ergonomics
+macos-option-as-alt = left
+macos-titlebar-style = tabs
+
+# Clipboard & OSC 52 (essential for tmux & remote SSH/HPC copy)
+clipboard-read = allow
+clipboard-write = allow
+copy-on-select = false
+
+# Auto-sync Ghostty terminfo + env over SSH (fixes remote HPC `unknown terminal type`)
+shell-integration = detect
+shell-integration-features = cursor,sudo,ssh-env,ssh-terminfo
+
+# Splits & navigation
+keybind = ctrl+shift+d=new_split:right
+keybind = ctrl+shift+e=new_split:down
+keybind = ctrl+shift+w=close_surface
+keybind = ctrl+shift+h=goto_split:left
+keybind = ctrl+shift+j=goto_split:bottom
+keybind = ctrl+shift+k=goto_split:top
+keybind = ctrl+shift+l=goto_split:right
+keybind = ctrl+shift+comma=reload_config

@@ -1,0 +1,23 @@
+# Atuin shell history configuration -> ~/.config/atuin/config.toml
+# Local-only by default (Zsh only; Bash is never hooked, zero Atuin Cloud contact).
+# For free self-hosted master/client sync, see ~/.dotfiles/atuin/server.toml.example
+# and override ATUIN_SYNC_ADDRESS / ATUIN_AUTO_SYNC in user-config.zsh.local (or use
+# SSH `RemoteForward 8888 127.0.0.1:8888` with the default 127.0.0.1:8888 endpoint).
+
+sync_address = "http://127.0.0.1:8888"
+auto_sync = false
+update_check = false
+sync_frequency = "10m"
+
+style = "compact"
+inline_height = 20
+search_mode = "fuzzy"
+filter_mode = "global"
+filter_mode_shell_up_key_binding = "directory"
+enter_accept = false
+secrets_filter = true
+show_preview = true
+exit_mode = "return-original"
+
+[sync]
+records = true

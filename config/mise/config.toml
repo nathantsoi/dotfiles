@@ -1,0 +1,44 @@
+# Global Mise configuration -> ~/.config/mise/config.toml
+# Manages cross-platform rootless static CLI binaries (via Aqua/core backends)
+# plus Node LTS without requiring sudo or apt/brew compilation.
+
+[settings]
+idiomatic_version_file_enable_tools = ["node", "python", "ruby"]
+
+[tools]
+# Prompt, shell history & navigation
+starship = "latest"
+atuin = "latest"
+zoxide = "latest"
+fzf = "latest"
+
+# Core modern CLI replacements
+ripgrep = "latest"
+fd = "latest"
+bat = "latest"
+eza = "latest"
+delta = "latest"
+dust = "latest"
+duf = "latest"
+bottom = "latest"
+sd = "latest"
+"aqua:ouch-org/ouch" = "latest"
+hyperfine = "latest"
+"aqua:tldr-pages/tlrc" = "latest"
+
+# TUIs & editors
+lazygit = "latest"
+yazi = "latest"
+"github:joshmedeski/sesh" = "latest"
+neovim = "latest"
+
+# Dev, data & linting utilities
+jq = "latest"
+yq = "latest"
+gh = "latest"
+shellcheck = "latest"
+shfmt = "latest"
+direnv = "latest"
+rclone = "latest"
+uv = "latest"
+node = "lts"

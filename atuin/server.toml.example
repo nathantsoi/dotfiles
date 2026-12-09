@@ -1,0 +1,20 @@
+# Self-hosted Atuin sync server template (free 1-master / N-clients setup)
+# Copy to ~/.config/atuin/server.toml ONLY on your master machine (never tracked in git).
+#
+# Quick start on the master machine:
+#   1. Copy this file to ~/.config/atuin/server.toml and update `db_uri` to a real path.
+#   2. Temporarily set `open_registration = true`, start the server (`atuin server start`),
+#      and register once from the master (`atuin register -u <user> -e <email>`).
+#   3. Set `open_registration = false` and restart `atuin server start` (via launchd/systemd/tmux).
+#   4. On client machines:
+#      - Over SSH / HPC: add `RemoteForward 8888 127.0.0.1:8888` in ~/.ssh/config.local
+#        (keeps sync_address as http://127.0.0.1:8888 with zero exposed ports).
+#      - Over Tailscale / LAN: bind `host` below to your Tailscale/LAN IP (or 0.0.0.0),
+#        set `ATUIN_SYNC_ADDRESS="http://<master-tailscale-ip>:8888"` and
+#        `ATUIN_AUTO_SYNC=true` in user-config.zsh.local, then run `atuin login` + `atuin key`
+#        (using the key printed by `atuin key` on your master).
+
+host = "127.0.0.1"
+port = 8888
+open_registration = false
+db_uri = "sqlite:///HOME_DIR/.local/share/atuin-server/atuin.db"

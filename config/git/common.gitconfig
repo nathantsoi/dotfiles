@@ -1,0 +1,80 @@
+# Shared modern Git defaults -> ~/.config/git/common.gitconfig
+# Included from ~/.gitconfig (which holds machine-local [user] and [credential]).
+
+[init]
+	defaultBranch = main
+
+[core]
+	excludesfile = ~/.gitignore
+	fsmonitor = true
+	untrackedCache = true
+	pager = delta
+
+[interactive]
+	diffFilter = delta --color-only
+
+[delta]
+	navigate = true
+	dark = true
+	line-numbers = true
+	syntax-theme = Catppuccin Mocha
+
+[merge]
+	conflictStyle = zdiff3
+
+[diff]
+	algorithm = histogram
+	colorMoved = default
+
+[rerere]
+	enabled = true
+	autoupdate = true
+
+[pull]
+	rebase = true
+
+[fetch]
+	prune = true
+	pruneTags = true
+
+[rebase]
+	autoStash = true
+	autoSquash = true
+
+[push]
+	default = simple
+	autoSetupRemote = true
+
+[branch]
+	sort = -committerdate
+
+[tag]
+	sort = -version:refname
+
+[commit]
+	verbose = true
+
+[help]
+	autocorrect = prompt
+
+[color]
+	diff = auto
+	status = auto
+	branch = auto
+	ui = true
+
+[apply]
+	whitespace = nowarn
+
+[mergetool]
+	keepBackup = false
+
+[difftool]
+	prompt = false
+
+[alias]
+	co = checkout
+	promote = !$ZSH/bin/git-promote
+	wtf = !$ZSH/bin/git-wtf
+	rank-contributors = !$ZSH/bin/git-rank-contributors
+	count = !git shortlog -sn

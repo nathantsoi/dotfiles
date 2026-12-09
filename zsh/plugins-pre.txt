@@ -1,0 +1,2 @@
+# Antidote plugins loaded BEFORE compinit (completions / fpath only).
+zsh-users/zsh-completions path:src kind:fpath

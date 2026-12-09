@@ -1,0 +1,72 @@
+# Local User Configuration Example
+# Copy this file to user-config.zsh.local and customize for your setup:
+#   cp ~/.dotfiles/zsh/user-config.zsh.local.example ~/.dotfiles/zsh/user-config.zsh.local
+#
+# This file is gitignored — keep secrets (tokens, keys), private hostnames/IPs,
+# and machine-specific paths here, never in tracked files.
+#
+# For SSH hosts, private IPs, ProxyJump, or port-knocking, use ~/.ssh/config.local
+# (see ~/.dotfiles/ssh/config.example) rather than shell aliases.
+# On modern macOS, Private Wi-Fi Address replaces manual MAC-spoofing aliases.
+
+# Secrets
+# export HF_TOKEN="hf_xxx"
+
+# Optional startup profiler (prints zprof breakdown on shell start)
+# PROFILE_STARTUP=true
+
+# Username for deployment and backup operations
+export DOTFILES_USER="${USER:-$(whoami)}"
+export ROOT_USER="root${DOTFILES_USER}"
+export DEPLOY_USER="${DOTFILES_USER}"
+
+# Personal source code directory
+export SRC="$HOME/src"
+
+# External backup volume names (customize for your backup drives)
+export EXTERNAL_VOLUME="BackupDrive"
+export EXTRA_EXTERNAL_VOLUME="BackupDrive2"
+export PHOTO_BACKUP_VOLUME="PhotoBK"
+
+# Git repository information (customize for your fork)
+export DOTFILES_REPO_USER="your-username"
+export DOTFILES_REPO_HOST="github.com"
+
+# Local / HPC LLM gateway settings for lclaude / glm53flash / kimi31pro
+# export LCLAUDE_DEFAULT_BASE_URL="http://127.0.0.1:11434"
+# export LCLAUDE_DEFAULT_MODEL="qwen3-coder-next:q8_0"
+# export LCLAUDE_PROXY_HOST="10.x.x.x"
+# export LCLAUDE_NODE_PORT="8000"
+# export LCLAUDE_GLM_PORT="8002"
+# export LCLAUDE_ABLITERATED_PORT="8003"
+# export LCLAUDE_KIMI_PORT="8004"
+
+# Personal project / SDK paths
+export PICO_SDK_PATH="$HOME/src/embedded/pico-sdk"
+export ARMGCC_DIR="$HOME/src/embedded/tools/gcc-arm-none-eabi-6-2017-q2-update"
+
+# Android development paths
+export ANDROID_SDK_ROOT="$HOME/Library/Android/sdk"
+export ANDROID_NDK_HOME="$HOME/Library/Android/sdk/ndk-bundle"
+export ANDROID_HOME="$ANDROID_SDK_ROOT"
+export NDK_PATH="$ANDROID_NDK_HOME"
+
+# Optional: Unreal Engine root
+# export UE_ROOT="/Users/Shared/Epic Games/UE_5.8"
+
+# Optional: TensorRT path
+# export TENSORRT_LIB_PATH="$HOME/Downloads/TensorRT-8.5.2.2/lib"
+# if [[ -n "${TENSORRT_LIB_PATH:-}" && -d "$TENSORRT_LIB_PATH" ]]; then
+#   export LD_LIBRARY_PATH="${TENSORRT_LIB_PATH}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# fi
+
+# Optional: Self-hosted Atuin master/client sync (never uses Atuin Cloud)
+# If using SSH `RemoteForward 8888 127.0.0.1:8888`, keep default http://127.0.0.1:8888
+# and only enable ATUIN_AUTO_SYNC=true. For direct Tailscale/LAN sync, set both:
+# export ATUIN_SYNC_ADDRESS="http://<master-tailscale-or-lan>:8888"
+# export ATUIN_AUTO_SYNC=true
+
+# Optional: Google Cloud SDK paths
+# export GCLOUD_SDK_PATH="$HOME/Downloads/google-cloud-sdk"
+# [[ -f "$GCLOUD_SDK_PATH/path.zsh.inc" ]] && source "$GCLOUD_SDK_PATH/path.zsh.inc"
+# [[ -f "$GCLOUD_SDK_PATH/completion.zsh.inc" ]] && source "$GCLOUD_SDK_PATH/completion.zsh.inc"

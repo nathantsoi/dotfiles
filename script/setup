@@ -1,0 +1,771 @@
+#!/usr/bin/env bash
+#
+# Full dotfiles setup: system packages, XDG & home symlinks, Antidote, Mise,
+# shell integration, and topic installers.
+#
+# Install mode is sticky: the first run records `sudo` or `user` and later
+# runs reuse it. Override with DOTFILES_INSTALL_MODE=sudo|user or delete the
+# state file to re-detect.
+
+set -euo pipefail
+
+DOTFILES_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OS="$(uname -s)"
+
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
+
+# shellcheck source=deferred.lib
+source "$DOTFILES_ROOT/script/deferred.lib"
+# shellcheck source=brew.lib
+source "$DOTFILES_ROOT/script/brew.lib"
+
+mkdir -p "$HOME/.local/bin"
+PATH="$HOME/.local/bin:${XDG_DATA_HOME}/mise/shims:$PATH"
+export PATH
+
+info() {
+  printf "  [ \033[00;34m..\033[0m ] %s\n" "$1"
+}
+
+user() {
+  printf "  [ \033[0;33m?\033[0m ] %s " "$1"
+}
+
+success() {
+  printf "  [ \033[00;32mOK\033[0m ] %s\n" "$1"
+}
+
+warn() {
+  printf "  [ \033[0;33m!!\033[0m ] %s\n" "$1"
+}
+
+fail() {
+  printf "  [\033[0;31mFAIL\033[0m] %s\n" "$1"
+  exit 1
+}
+
+have() {
+  command -v "$1" >/dev/null 2>&1
+}
+
+HAS_SUDO=false
+CAN_APT=false
+INSTALL_MODE=""
+MODE_EXPLICIT=false
+MODE_FILE="${XDG_STATE_HOME}/dotfiles/install-mode"
+
+OVERWRITE_ALL=false
+BACKUP_ALL=false
+SKIP_ALL=false
+
+detect_privileges() {
+  HAS_SUDO=false
+  if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+    HAS_SUDO=true
+  elif have sudo && sudo -n true 2>/dev/null; then
+    HAS_SUDO=true
+  fi
+
+  CAN_APT=false
+  if [[ "$OS" == "Linux" && "$HAS_SUDO" == true ]] && have apt-get; then
+    CAN_APT=true
+  fi
+}
+
+resolve_install_mode() {
+  local mode=""
+  local from_file=false
+
+  if [[ -n "${DOTFILES_INSTALL_MODE:-}" ]]; then
+    case "$DOTFILES_INSTALL_MODE" in
+      sudo|user) mode="$DOTFILES_INSTALL_MODE"; MODE_EXPLICIT=true ;;
+      *) warn "ignoring invalid DOTFILES_INSTALL_MODE='$DOTFILES_INSTALL_MODE' (want: sudo|user)" ;;
+    esac
+  fi
+
+  if [[ -z "$mode" && -s "$MODE_FILE" ]]; then
+    mode="$(cat "$MODE_FILE" 2>/dev/null || true)"
+    case "$mode" in
+      sudo|user) from_file=true ;;
+      *) mode="" ;;
+    esac
+  fi
+
+  if [[ -z "$mode" ]]; then
+    if [[ "$HAS_SUDO" == true ]]; then
+      mode="sudo"
+    else
+      mode="user"
+    fi
+  fi
+
+  mkdir -p "$(dirname "$MODE_FILE")"
+  printf '%s\n' "$mode" > "$MODE_FILE"
+  INSTALL_MODE="$mode"
+
+  if [[ "$INSTALL_MODE" == "sudo" ]]; then
+    if [[ "$HAS_SUDO" != true ]]; then
+      fail "This dotfiles install was originally set up with sudo, so sudo is required to update it. Run 'sudo -v' first, then re-run 'script/setup'. (To switch to user-local mode: DOTFILES_INSTALL_MODE=user script/setup)"
+    fi
+  else
+    if [[ -n "${DOTFILES_INSTALL_MODE:-}" ]]; then
+      :
+    elif [[ "$HAS_SUDO" == true ]]; then
+      warn "sudo is available, but recorded install mode is 'user-local'; staying user-local"
+      warn "for a sudo install instead: DOTFILES_INSTALL_MODE=sudo script/setup"
+    elif [[ "$from_file" == false ]] && have sudo; then
+      warn "no cached sudo credentials; running user-local (for system apt/chsh: sudo -v && script/setup)"
+    fi
+    HAS_SUDO=false
+    CAN_APT=false
+  fi
+}
+
+user_owns_homebrew() {
+  [[ "$OS" == "Darwin" ]] || return 1
+  local prefix=""
+  if [[ -n "${HOMEBREW_PREFIX:-}" && -x "$HOMEBREW_PREFIX/bin/brew" ]]; then
+    prefix="$HOMEBREW_PREFIX"
+  elif [[ -x /opt/homebrew/bin/brew ]]; then
+    prefix="/opt/homebrew"
+  elif [[ -x /usr/local/bin/brew ]]; then
+    prefix="/usr/local"
+  fi
+  [[ -n "$prefix" ]] || return 1
+  local admin_dir owner me
+  admin_dir="$(brew_admin_dir "$prefix")"
+  owner="$(brew_dir_owner "$admin_dir")"
+  me="$(whoami)"
+  [[ "$owner" == "$me" ]]
+}
+
+confirm_install_mode() {
+  [[ "$INSTALL_MODE" == "user" ]] || return 0
+  [[ "$MODE_EXPLICIT" == true ]] && return 0
+  [[ -t 0 ]] || return 0
+  user_owns_homebrew && return 0
+
+  local answer
+  user "No sudo detected: continue with a user-local install? (System packages will be deferred) [y/N]"
+  read -r -n 1 answer
+  printf "\n"
+  case "$answer" in
+    y|Y) return 0 ;;
+    *)
+      echo
+      info "aborted; for a sudo install run: sudo -v && script/setup"
+      exit 1
+      ;;
+  esac
+}
+
+run_as_root() {
+  if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+    "$@"
+  else
+    sudo -n "$@"
+  fi
+}
+
+install_homebrew() {
+  if [[ "$HAS_SUDO" != true ]]; then
+    warn "Homebrew not installed and no sudo available; skipping (brew packages deferred)"
+    return 1
+  fi
+
+  info "installing Homebrew"
+  if ! NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"; then
+    warn "Homebrew install failed; brew packages deferred"
+    return 1
+  fi
+
+  if [[ -x /opt/homebrew/bin/brew ]]; then
+    eval "$(/opt/homebrew/bin/brew shellenv)"
+  elif [[ -x /usr/local/bin/brew ]]; then
+    eval "$(/usr/local/bin/brew shellenv)"
+  fi
+
+  have brew || { warn "Homebrew installed, but brew is not on PATH"; return 1; }
+}
+
+install_macos_packages() {
+  local brew_ready=false
+  if setup_brew; then
+    brew_ready=true
+  elif [[ -z "$BREW_BIN" ]]; then
+    install_homebrew || true
+    if setup_brew; then
+      brew_ready=true
+    fi
+  fi
+
+  if [[ "$brew_ready" != true ]]; then
+    warn "Homebrew unavailable; deferring brew packages"
+    defer "brew" "Brewfile" "Homebrew unavailable" "install Homebrew or run 'sudo -v && script/setup', then: brew bundle --file=$DOTFILES_ROOT/homebrew/Brewfile"
+    return
+  fi
+
+  local brewfile="$DOTFILES_ROOT/homebrew/Brewfile"
+  if brew bundle check --file="$brewfile" >/dev/null 2>&1; then
+    success "Homebrew Brewfile already satisfied"
+    return
+  fi
+
+  info "installing Homebrew Brewfile packages"
+  if ! brew bundle --file="$brewfile" --no-upgrade; then
+    warn "some Brewfile items failed (casks or admin items may need sudo/GUI)"
+    defer "brew" "Brewfile" "partial install" "brew bundle --file=$brewfile"
+  else
+    success "Homebrew Brewfile installed"
+  fi
+}
+
+apt_install_one() {
+  local package="$1"
+  if run_as_root apt-get install -y "$package"; then
+    return 0
+  fi
+  warn "apt package unavailable: $package"
+  defer "apt" "$package" "unavailable in apt" "sudo apt-get install -y $package"
+  return 1
+}
+
+install_linux_packages() {
+  if [[ "$CAN_APT" != true ]]; then
+    if ! have apt-get; then
+      warn "no apt-get; skipping system packages (Mise will provide user-local CLI tools)"
+    else
+      warn "no sudo available; skipping apt packages (Mise will provide user-local CLI tools)"
+    fi
+    return
+  fi
+
+  local required=(
+    bash
+    build-essential
+    ca-certificates
+    cmake
+    curl
+    fontconfig
+    fonts-firacode
+    git
+    ncdu
+    python3
+    sqlite3
+    tmux
+    tree
+    unzip
+    vim
+    zsh
+  )
+
+  local optional=(
+    ffmpeg
+    imagemagick
+    postgresql-client
+    watchman
+  )
+
+  info "installing apt system packages"
+  run_as_root apt-get update
+
+  local package
+  for package in "${required[@]}"; do
+    apt_install_one "$package" || true
+  done
+  for package in "${optional[@]}"; do
+    apt_install_one "$package" || true
+  done
+}
+
+install_linux_nerd_font() {
+  [[ "$OS" == "Linux" ]] || return 0
+  have curl || return 0
+  have unzip || return 0
+
+  local font_dir="${XDG_DATA_HOME}/fonts/JetBrainsMonoNerdFont"
+  if find "$font_dir" -name "*JetBrainsMono*Nerd*Font*.ttf" -print -quit 2>/dev/null | grep -q .; then
+    success "JetBrains Mono Nerd Font already installed"
+    return
+  fi
+
+  info "installing JetBrains Mono Nerd Font"
+  local tmp_dir
+  tmp_dir="$(mktemp -d)"
+  if curl -fsSL https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip -o "$tmp_dir/JetBrainsMono.zip"; then
+    mkdir -p "$font_dir"
+    unzip -oq "$tmp_dir/JetBrainsMono.zip" -d "$font_dir" || warn "could not unpack JetBrains Mono Nerd Font"
+  else
+    warn "could not download JetBrains Mono Nerd Font"
+  fi
+  rm -rf "$tmp_dir"
+  if have fc-cache; then
+    fc-cache -f "${XDG_DATA_HOME}/fonts" >/dev/null 2>&1 || true
+  fi
+}
+
+install_linux_miniforge() {
+  [[ "$OS" == "Linux" ]] || return 0
+  if have conda || [[ -x "$HOME/miniforge3/bin/conda" ]] || [[ -x "$HOME/miniconda3/bin/conda" ]]; then
+    return
+  fi
+  have curl || return 0
+
+  local arch
+  case "$(uname -m)" in
+    x86_64|amd64) arch="x86_64" ;;
+    aarch64|arm64) arch="aarch64" ;;
+    *) warn "unsupported Miniforge architecture: $(uname -m)"; return ;;
+  esac
+
+  info "installing Miniforge"
+  local tmp_dir installer
+  tmp_dir="$(mktemp -d)"
+  installer="$tmp_dir/Miniforge3-Linux-${arch}.sh"
+  if curl -fsSL "https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-${arch}.sh" -o "$installer"; then
+    bash "$installer" -b -p "$HOME/miniforge3" || warn "could not install Miniforge"
+  else
+    warn "could not download Miniforge"
+  fi
+  rm -rf "$tmp_dir"
+
+  if [[ -x "$HOME/miniforge3/bin/conda" ]]; then
+    "$HOME/miniforge3/bin/conda" config --set auto_activate_base false >/dev/null 2>&1 || true
+  fi
+}
+
+install_antidote() {
+  local candidate
+  for candidate in \
+    "${XDG_DATA_HOME}/antidote/antidote.zsh" \
+    "${HOMEBREW_PREFIX:-/opt/homebrew}/opt/antidote/share/antidote/antidote.zsh" \
+    "/usr/local/opt/antidote/share/antidote/antidote.zsh"; do
+    if [[ -r "$candidate" ]]; then
+      success "antidote already installed"
+      return 0
+    fi
+  done
+
+  if ! have git; then
+    defer "shell" "antidote" "git missing" "git clone --depth=1 https://github.com/mattmc3/antidote.git ${XDG_DATA_HOME}/antidote"
+    return 0
+  fi
+
+  info "installing antidote (user-local)"
+  mkdir -p "${XDG_DATA_HOME}"
+  if git clone --depth=1 https://github.com/mattmc3/antidote.git "${XDG_DATA_HOME}/antidote"; then
+    success "antidote installed to ${XDG_DATA_HOME}/antidote"
+  else
+    defer "shell" "antidote" "git clone failed" "git clone --depth=1 https://github.com/mattmc3/antidote.git ${XDG_DATA_HOME}/antidote"
+  fi
+}
+
+install_mise_and_tools() {
+  if ! have mise; then
+    if ! have curl; then
+      defer "mise" "mise" "curl missing" "curl https://mise.run | sh"
+      return 0
+    fi
+    info "installing mise (user-local)"
+    if curl -fsSL https://mise.run | MISE_INSTALL_PATH="$HOME/.local/bin/mise" sh >/dev/null 2>&1; then
+      success "mise installed to ~/.local/bin/mise"
+    else
+      defer "mise" "mise" "install script failed" "curl https://mise.run | sh"
+      return 0
+    fi
+  fi
+
+  local mise_cfg="${XDG_CONFIG_HOME}/mise/config.toml"
+  [[ -f "$mise_cfg" ]] || mise_cfg="$DOTFILES_ROOT/config/mise/config.toml"
+
+  mise trust "$DOTFILES_ROOT/config/mise/config.toml" >/dev/null 2>&1 || true
+  mise trust "$mise_cfg" >/dev/null 2>&1 || true
+
+  info "installing cross-platform CLI tools & runtimes via mise"
+  if mise install -y; then
+    success "mise tools installed"
+  else
+    warn "some mise tools failed to install; check 'mise install' for details"
+    defer "mise" "tools" "partial install" "mise install"
+  fi
+}
+
+install_claude_code() {
+  have curl || return 0
+  if have claude; then return 0; fi
+
+  info "installing claude (user-local)"
+  if curl -fsSL https://claude.ai/install.sh | bash >/dev/null 2>&1; then
+    success "claude installed to ~/.local/bin/claude"
+  else
+    defer "user-local" "claude" "install script failed" "curl -fsSL https://claude.ai/install.sh | bash"
+  fi
+}
+
+install_user_local_zsh() {
+  [[ "$OS" == "Linux" ]] || return 0
+  have zsh && return 0
+
+  local conda_bin=""
+  if [[ -x "$HOME/miniforge3/bin/conda" ]]; then
+    conda_bin="$HOME/miniforge3/bin/conda"
+  elif [[ -x "$HOME/miniconda3/bin/conda" ]]; then
+    conda_bin="$HOME/miniconda3/bin/conda"
+  elif have conda; then
+    conda_bin="$(command -v conda)"
+  else
+    return 0
+  fi
+
+  info "installing zsh (user-local via conda)"
+  if "$conda_bin" install -c conda-forge zsh -y >/dev/null 2>&1; then
+    local conda_prefix zsh_bin
+    conda_prefix="$("$conda_bin" info --base 2>/dev/null)"
+    zsh_bin="$conda_prefix/bin/zsh"
+    if [[ -x "$zsh_bin" ]]; then
+      mkdir -p "$HOME/.local/bin"
+      ln -sfn "$zsh_bin" "$HOME/.local/bin/zsh"
+      success "zsh installed to $zsh_bin (linked at ~/.local/bin/zsh)"
+    else
+      defer "user-local" "zsh" "conda install ok but binary not found" "conda install -c conda-forge zsh"
+    fi
+  else
+    defer "user-local" "zsh" "conda install failed" "conda install -c conda-forge zsh"
+  fi
+}
+
+defer_missing_tools() {
+  local entries=(
+    "zsh|zsh|required"
+    "git|git|required"
+    "tmux|tmux|recommended"
+    "nvim|nvim|recommended"
+    "starship|starship|recommended"
+    "mise|mise|recommended"
+    "atuin|atuin|recommended"
+    "zoxide|zoxide|recommended"
+    "fzf|fzf|recommended"
+    "rg|rg|recommended"
+    "fd|fd fdfind|recommended"
+    "eza|eza|recommended"
+    "bat|bat batcat|recommended"
+    "delta|delta|recommended"
+    "lazygit|lazygit|recommended"
+    "yazi|yazi|recommended"
+    "sesh|sesh|recommended"
+  )
+
+  local entry label bins category b found
+  for entry in "${entries[@]}"; do
+    IFS='|' read -r label bins category <<< "$entry"
+    found=false
+    for b in $bins; do
+      if have "$b"; then found=true; break; fi
+    done
+    [[ "$found" == true ]] && continue
+    defer "$category" "$label" "not installed" "run 'mise install' (or install via system package manager)"
+  done
+}
+
+is_stub_zshrc() {
+  local file="$1"
+  [[ -f "$file" && ! -L "$file" ]] || return 1
+  [[ $(wc -c < "$file") -lt 200 ]] || return 1
+}
+
+link_with_conflict_policy() {
+  local source="$1"
+  local dest="$2"
+
+  mkdir -p "$(dirname "$dest")"
+
+  if [[ -e "$dest" || -L "$dest" ]]; then
+    if [[ -L "$dest" && "$(readlink "$dest")" == "$source" ]]; then
+      success "already linked $dest"
+      return 0
+    fi
+
+    local overwrite=false backup=false skip=false action=""
+    if [[ "$dest" == "$HOME/.zshrc" ]] && is_stub_zshrc "$dest"; then
+      overwrite=true
+    elif [[ "$OVERWRITE_ALL" == false && "$BACKUP_ALL" == false && "$SKIP_ALL" == false ]]; then
+      if [[ -t 0 ]]; then
+        user "File exists: ${dest}. [s]kip, [S]kip all, [o]verwrite, [O]verwrite all, [b]ackup, [B]ackup all?"
+        read -r -n 1 action
+        printf "\n"
+      else
+        action="${DOTFILES_EXISTING_FILE_ACTION:-s}"
+        warn "non-interactive run; defaulting existing file action for $dest to '$action'"
+      fi
+
+      case "$action" in
+        o) overwrite=true ;;
+        O) OVERWRITE_ALL=true ;;
+        b) backup=true ;;
+        B) BACKUP_ALL=true ;;
+        s) skip=true ;;
+        S) SKIP_ALL=true ;;
+        *) skip=true ;;
+      esac
+    fi
+
+    if [[ "$overwrite" == true || "$OVERWRITE_ALL" == true ]]; then
+      rm -rf "$dest"
+      success "removed $dest"
+    elif [[ "$backup" == true || "$BACKUP_ALL" == true ]]; then
+      mv "$dest" "$dest.backup"
+      success "moved $dest to $dest.backup"
+    elif [[ "$skip" == true || "$SKIP_ALL" == true ]]; then
+      success "skipped $source"
+      return 0
+    fi
+  fi
+
+  ln -s "$source" "$dest"
+  success "linked $source to $dest"
+}
+
+prune_broken_dotfiles_symlinks() {
+  local link target
+  for link in "$HOME"/.* "${XDG_CONFIG_HOME}"/* "${XDG_CONFIG_HOME}"/*/*; do
+    [[ -L "$link" && ! -e "$link" ]] || continue
+    target="$(readlink "$link" || true)"
+    case "$target" in
+      "$DOTFILES_ROOT"/*)
+        rm -f "$link"
+        info "pruned broken symlink: $link"
+        ;;
+    esac
+  done
+}
+
+setup_gitconfig() {
+  cd "$DOTFILES_ROOT"
+
+  if [[ -f git/gitconfig.symlink ]]; then
+    return
+  fi
+
+  info "setup gitconfig"
+
+  local git_credential="cache"
+  if [[ "$OS" == "Darwin" ]]; then
+    git_credential="osxkeychain"
+  fi
+
+  local git_authorname="User" git_authoremail="user@example.com"
+  if [[ -t 0 ]]; then
+    user "What is your github author name?"
+    read -r git_authorname
+    user "What is your github author email?"
+    read -r git_authoremail
+  else
+    warn "non-interactive run; using placeholder author in git/gitconfig.symlink (edit it later)"
+  fi
+
+  sed \
+    -e "s/AUTHORNAME/$git_authorname/g" \
+    -e "s/AUTHOREMAIL/$git_authoremail/g" \
+    -e "s/GIT_CREDENTIAL_HELPER/$git_credential/g" \
+    git/gitconfig.symlink.example > git/gitconfig.symlink
+
+  success "gitconfig"
+}
+
+install_dotfiles() {
+  cd "$DOTFILES_ROOT"
+  info "linking home dotfiles"
+
+  local source dest
+  while IFS= read -r source; do
+    dest="$HOME/.${source##*/}"
+    dest="${dest%.symlink}"
+    link_with_conflict_policy "$source" "$dest"
+  done < <(find "$DOTFILES_ROOT" -maxdepth 2 -name "*.symlink" | sort)
+}
+
+install_xdg_configs() {
+  local cfg_root="$DOTFILES_ROOT/config"
+  [[ -d "$cfg_root" ]] || return 0
+  info "linking XDG configs (~/.config)"
+
+  local source rel dest
+  while IFS= read -r source; do
+    rel="${source#"$cfg_root"/}"
+    dest="${XDG_CONFIG_HOME}/$rel"
+    link_with_conflict_policy "$source" "$dest"
+  done < <(find "$cfg_root" -type f | sort)
+}
+
+ensure_dotfiles_zshrc() {
+  local dest="$HOME/.zshrc"
+  local source="$DOTFILES_ROOT/zsh/zshrc.symlink"
+
+  if [[ -L "$dest" && "$(readlink "$dest")" == "$source" ]]; then
+    return
+  fi
+
+  if is_stub_zshrc "$dest"; then
+    warn "replacing stub ~/.zshrc ($(wc -c < "$dest") bytes) with dotfiles zshrc"
+    mv "$dest" "$dest.backup"
+    success "backed up old ~/.zshrc to ~/.zshrc.backup"
+    ln -s "$source" "$dest"
+    success "linked $source to $dest"
+  else
+    warn "existing ~/.zshrc is not a stub; left in place (dotfiles zshrc not linked)"
+  fi
+}
+
+fix_zsh_permissions() {
+  chmod -R go-w "$DOTFILES_ROOT/zsh" "$DOTFILES_ROOT/functions" 2>/dev/null || true
+}
+
+install_zsh_shell_guard() {
+  local zsh_path="$1"
+  local marker="# >>> dotfiles: switch to zsh (no-root workaround) >>>"
+  local end_marker="# <<< dotfiles: switch to zsh (no-root workaround) <<<"
+  local file
+  for file in "$HOME/.bashrc" "$HOME/.bash_profile"; do
+    [[ -f "$file" ]] || continue
+    if grep -qF "$marker" "$file" 2>/dev/null; then
+      continue
+    fi
+    {
+      printf '\n%s\n' "$marker"
+      printf '# Login shell cannot be changed without root (chsh needs /etc/shells entry),\n'
+      printf '# so exec into zsh instead. Only fires for interactive TTY sessions.\n'
+      printf 'if [ -t 1 ] && [ -z "${ZSH_VERSION:-}" ] && [ -x "%s" ]; then\n' "$zsh_path"
+      printf '  exec "%s" -l\n' "$zsh_path"
+      printf 'fi\n'
+      printf '%s\n' "$end_marker"
+    } >> "$file"
+    success "added zsh exec guard to $file"
+  done
+}
+
+set_default_shell() {
+  local zsh_path
+  zsh_path="$(command -v zsh || true)"
+  [[ -n "$zsh_path" ]] || return
+
+  if [[ "$HAS_SUDO" != true ]]; then
+    if [[ "${SHELL:-}" != "$zsh_path" ]]; then
+      install_zsh_shell_guard "$zsh_path"
+      info "no root: login shell left as ${SHELL:-bash}; interactive shells exec into zsh"
+      info "to set the real login shell later: add $zsh_path to /etc/shells, then chsh -s $zsh_path"
+    fi
+    return
+  fi
+
+  if ! grep -qx "$zsh_path" /etc/shells 2>/dev/null; then
+    echo "$zsh_path" | run_as_root tee -a /etc/shells >/dev/null
+  fi
+
+  if [[ "${SHELL:-}" != "$zsh_path" ]]; then
+    run_as_root chsh -s "$zsh_path" "$USER" || warn "could not change shell automatically"
+  fi
+}
+
+restore_terminal() {
+  [[ -t 1 ]] || return 0
+  stty sane 2>/dev/null || true
+  printf '\033[?25h\033[0m\033[?1049l' 2>/dev/null || true
+}
+
+install_topic_installers() {
+  have git || fail "git is required for topic installers"
+
+  export DOTFILES_INSTALL_MODE="$INSTALL_MODE"
+  export DOTFILES_HAS_SUDO="$HAS_SUDO"
+  export DOTFILES_CAN_APT="$CAN_APT"
+
+  info "running topic installers"
+  local installer
+  while IFS= read -r -d '' installer; do
+    echo "INSTALLING ${installer#"$DOTFILES_ROOT"/}"
+    bash "$installer" </dev/null
+    restore_terminal
+  done < <(
+    find "$DOTFILES_ROOT" \
+      -maxdepth 2 \
+      -name install.sh \
+      -not -path "$DOTFILES_ROOT/homebrew/*" \
+      -not -path "$DOTFILES_ROOT/debian/*" \
+      -print0 | sort -z
+  )
+}
+
+main() {
+  cd "$DOTFILES_ROOT"
+
+  if [[ "$OS" == "Darwin" && "${EUID:-$(id -u)}" -eq 0 ]]; then
+    fail "don't run script/setup with sudo on macOS. Run 'sudo -v' first, then 'script/setup' as your user."
+  fi
+
+  if [[ "$OS" == "Darwin" && -n "${SUDO_USER:-}" && "${SUDO_USER:-}" != "$(whoami)" ]]; then
+    fail "don't run script/setup as another user via sudo on macOS. Run it as '$SUDO_USER' directly."
+  fi
+
+  detect_privileges
+  resolve_install_mode
+  defer_init
+
+  if [[ "$INSTALL_MODE" == "sudo" ]]; then
+    if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+      info "install mode: sudo (running as root)"
+    else
+      info "install mode: sudo (using cached sudo credentials)"
+    fi
+  else
+    info "install mode: user-local (no sudo)"
+  fi
+
+  confirm_install_mode
+
+  case "$OS" in
+    Darwin)
+      if [[ "$INSTALL_MODE" == "sudo" ]] || user_owns_homebrew; then
+        install_macos_packages
+      else
+        warn "user-local mode without directly-owned Homebrew; deferring Brewfile"
+        defer "brew" "Brewfile" "requires sudo or user-owned Homebrew" "brew bundle --file=$DOTFILES_ROOT/homebrew/Brewfile"
+      fi
+      ;;
+    Linux)
+      install_linux_packages
+      ;;
+    *)
+      warn "unsupported OS for package installation: $OS"
+      ;;
+  esac
+
+  install_linux_nerd_font
+  install_linux_miniforge
+  install_user_local_zsh
+  install_antidote
+  setup_gitconfig
+  prune_broken_dotfiles_symlinks
+  install_dotfiles
+  install_xdg_configs
+  install_mise_and_tools
+  install_claude_code
+  ensure_dotfiles_zshrc
+  fix_zsh_permissions
+  set_default_shell
+  install_topic_installers
+  defer_missing_tools
+
+  echo ""
+  success "setup complete"
+  echo "  Open a new shell or run: reload!"
+  echo "  Atuin is local-only by default (see atuin/server.toml.example for self-hosted master/client sync)"
+  echo "  Explore features with: shell-help"
+  echo ""
+  echo "Deferred items (not installed; would improve UX):"
+  print_deferred_report
+}
+
+main "$@"

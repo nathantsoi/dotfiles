@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+#
+# Quick case-insensitive recursive search in the current directory.
+set -euo pipefail
+
+if [[ $# -eq 0 ]]; then
+  echo "Usage: search <pattern> [path...]" >&2
+  exit 2
+fi
+
+if command -v rg >/dev/null 2>&1; then
+  exec rg -i "$@"
+elif command -v ag >/dev/null 2>&1; then
+  exec ag -i "$@"
+else
+  exec grep -rin "$@" .
+fi

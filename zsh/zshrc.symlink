@@ -1,0 +1,269 @@
+# XDG Base Directory Specification (keeps $HOME clean on macOS & Linux)
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
+
+# Optional startup profiling: set PROFILE_STARTUP=true in user-config.zsh.local
+PROFILE_STARTUP=false
+
+# Load machine-local config & secrets first (never tracked in git)
+if [[ -r "$HOME/.dotfiles/zsh/user-config.zsh.local" ]]; then
+  source "$HOME/.dotfiles/zsh/user-config.zsh.local"
+elif [[ -r "$HOME/.dotfiles/zsh/user-config.zsh" ]]; then
+  source "$HOME/.dotfiles/zsh/user-config.zsh"
+fi
+
+if [[ "$PROFILE_STARTUP" == true ]]; then
+  zmodload zsh/zprof
+fi
+
+[[ -r "$HOME/.localrc" ]] && source "$HOME/.localrc"
+
+export ZSH="$HOME/.dotfiles"
+export LANG="${LANG:-en_US.UTF-8}"
+export PAGER="less -FRX"
+
+# Deduplicated PATH helpers
+typeset -U path PATH
+
+path_prepend_if_exists() {
+  [[ -d "$1" ]] && path=("$1" $path)
+}
+
+path_append_if_exists() {
+  [[ -d "$1" ]] && path+=("$1")
+}
+
+# Fast Homebrew env setup without spawning `brew shellenv` on every shell start
+if [[ -x /opt/homebrew/bin/brew ]]; then
+  export HOMEBREW_PREFIX="/opt/homebrew"
+  export HOMEBREW_CELLAR="/opt/homebrew/Cellar"
+  export HOMEBREW_REPOSITORY="/opt/homebrew"
+  path=("/opt/homebrew/bin" "/opt/homebrew/sbin" $path)
+elif [[ -x /home/linuxbrew/.linuxbrew/bin/brew ]]; then
+  export HOMEBREW_PREFIX="/home/linuxbrew/.linuxbrew"
+  export HOMEBREW_CELLAR="/home/linuxbrew/.linuxbrew/Cellar"
+  export HOMEBREW_REPOSITORY="/home/linuxbrew/.linuxbrew/Homebrew"
+  path=("/home/linuxbrew/.linuxbrew/bin" "/home/linuxbrew/.linuxbrew/sbin" $path)
+elif [[ -x /usr/local/bin/brew ]]; then
+  export HOMEBREW_PREFIX="/usr/local"
+  export HOMEBREW_CELLAR="/usr/local/Cellar"
+  export HOMEBREW_REPOSITORY="/usr/local/Homebrew"
+  path=("/usr/local/bin" "/usr/local/sbin" $path)
+fi
+
+# User-local & toolchain paths
+path_prepend_if_exists "$HOME/.local/bin"
+path_prepend_if_exists "$HOME/.pixi/bin"
+path_prepend_if_exists "$HOME/.cargo/bin"
+path_prepend_if_exists "/opt/homebrew/opt/postgresql@15/bin"
+path_prepend_if_exists "/opt/homebrew/opt/openjdk/bin"
+path_prepend_if_exists "$HOME/develop/flutter/bin"
+path_prepend_if_exists "$HOME/development/flutter/bin"
+path_append_if_exists "$HOME/.pub-cache/bin"
+path_prepend_if_exists "$HOME/src/fuchsia/fuchsia/.jiri_root/bin"
+[[ -n "${ARMGCC_DIR:-}" ]] && path_prepend_if_exists "$ARMGCC_DIR/bin"
+if [[ -n "${ANDROID_SDK_ROOT:-}" ]]; then
+  path_append_if_exists "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin"
+  path_append_if_exists "$ANDROID_SDK_ROOT/tools/bin"
+  path_append_if_exists "$ANDROID_SDK_ROOT/platform-tools"
+  path_append_if_exists "$ANDROID_SDK_ROOT/emulator"
+fi
+[[ -n "${NDK_PATH:-}" ]] && path_append_if_exists "$NDK_PATH"
+path_prepend_if_exists "$HOME/.antigravity/antigravity/bin"
+path_prepend_if_exists "$HOME/.antigravity-ide/antigravity-ide/bin"
+path_prepend_if_exists "$HOME/src/claw-code/rust/target/release"
+path_prepend_if_exists "$HOME/.config/yarn/global/node_modules/.bin"
+path_prepend_if_exists "$HOME/.yarn/bin"
+path_append_if_exists "$HOME/.docker/cli-plugins/docker-compose"
+
+# Guarded CUDA paths (only when a CUDA toolkit exists on Linux)
+[[ -r "$ZSH/zsh/cuda.sh" ]] && source "$ZSH/zsh/cuda.sh"
+
+# Preferred editor (Neovim if available, Vim fallback)
+if (( $+commands[nvim] )); then
+  export EDITOR="nvim"
+else
+  export EDITOR="vim"
+fi
+export VISUAL="$EDITOR"
+
+# Docker Compose identity helpers
+export USERID="$(id -u)"
+export USERNAME="$(id -un)"
+export GROUPID="$(id -g)"
+
+# Isaac Sim (only when installed)
+if [[ -d "$HOME/IsaacSim/_build/linux-x86_64/release" ]]; then
+  export ISAACSIM_PATH="$HOME/IsaacSim/_build/linux-x86_64/release"
+  export ISAACSIM_PYTHON_EXE="${ISAACSIM_PATH}/python.sh"
+fi
+
+# Cached hook helper: regenerates $cache_file only when $bin_path is newer
+_dotfiles_source_cached_hook() {
+  local bin_path="$1" cache_file="$2"
+  shift 2
+  [[ -x "$bin_path" ]] || return 1
+  if [[ ! -s "$cache_file" || "$bin_path" -nt "$cache_file" ]]; then
+    mkdir -p "${cache_file:h}"
+    "$@" >| "$cache_file" 2>/dev/null || return 1
+  fi
+  source "$cache_file"
+}
+
+# Mise global tool bin dirs (direct native binaries, ~1ms; shims as fallback)
+if (( $+commands[mise] )); then
+  _dotfiles_mise_paths_cache="$XDG_CACHE_HOME/zsh/mise-paths.zsh"
+  _dotfiles_mise_cfg="$XDG_CONFIG_HOME/mise/config.toml"
+  _dotfiles_mise_installs="$XDG_DATA_HOME/mise/installs"
+  if [[ ! -s "$_dotfiles_mise_paths_cache" ]] \
+    || [[ -e "$_dotfiles_mise_cfg" && "$_dotfiles_mise_cfg" -nt "$_dotfiles_mise_paths_cache" ]] \
+    || [[ -d "$_dotfiles_mise_installs" && "$_dotfiles_mise_installs" -nt "$_dotfiles_mise_paths_cache" ]]; then
+    mkdir -p "${_dotfiles_mise_paths_cache:h}"
+    () {
+      local p_line
+      local -a dirs
+      p_line="$(cd -q "$HOME" && PATH="" "${commands[mise]}" env -s zsh 2>/dev/null | sed -n "s/^export PATH='\([^']*\)'.*/\1/p")"
+      dirs=(${(s/:/)p_line})
+      if (( ${#dirs} )); then
+        print -r -- "path=(${(j: :)${(@qq)dirs}} \$path)" >| "$_dotfiles_mise_paths_cache"
+      else
+        : >| "$_dotfiles_mise_paths_cache"
+      fi
+    }
+  fi
+  source "$_dotfiles_mise_paths_cache"
+  unset _dotfiles_mise_paths_cache _dotfiles_mise_cfg _dotfiles_mise_installs
+fi
+path_append_if_exists "$XDG_DATA_HOME/mise/shims"
+
+# Lazy-load conda/mamba (saves ~300ms on every shell start)
+_DOTFILES_CONDA_BASE=""
+for _dotfiles_conda_candidate in \
+  "$HOME/miniforge3" \
+  "$HOME/miniconda3" \
+  "/opt/homebrew/Caskroom/miniforge/base"; do
+  if [[ -x "${_dotfiles_conda_candidate}/bin/conda" ]]; then
+    _DOTFILES_CONDA_BASE="$_dotfiles_conda_candidate"
+    break
+  fi
+done
+unset _dotfiles_conda_candidate
+
+if [[ -n "$_DOTFILES_CONDA_BASE" ]]; then
+  _dotfiles_load_conda() {
+    unfunction conda mamba _dotfiles_load_conda 2>/dev/null || true
+    local __conda_setup
+    __conda_setup="$("${_DOTFILES_CONDA_BASE}/bin/conda" 'shell.zsh' 'hook' 2>/dev/null)"
+    if [[ $? -eq 0 && -n "$__conda_setup" ]]; then
+      eval "$__conda_setup"
+    elif [[ -r "${_DOTFILES_CONDA_BASE}/etc/profile.d/conda.sh" ]]; then
+      source "${_DOTFILES_CONDA_BASE}/etc/profile.d/conda.sh"
+    else
+      path_prepend_if_exists "${_DOTFILES_CONDA_BASE}/bin"
+    fi
+  }
+  conda() { _dotfiles_load_conda && conda "$@"; }
+  mamba() { _dotfiles_load_conda && mamba "$@"; }
+fi
+
+# Load topic configs (path first, then general *.zsh; prompt & completion load below)
+typeset -U config_files
+config_files=($ZSH/*/*.zsh(N))
+
+for file in ${(M)config_files:#*/path.zsh}; do
+  source "$file"
+done
+
+for file in ${${${${config_files:#*/path.zsh}:#*/completion.zsh}:#*/prompt.zsh}:#*/user-config.zsh*}; do
+  source "$file"
+done
+
+# Locate Antidote (user-local XDG clone or Homebrew)
+_dotfiles_antidote_zsh=""
+for _dotfiles_antidote_candidate in \
+  "$XDG_DATA_HOME/antidote/antidote.zsh" \
+  "${HOMEBREW_PREFIX:-/opt/homebrew}/opt/antidote/share/antidote/antidote.zsh" \
+  "/usr/local/opt/antidote/share/antidote/antidote.zsh"; do
+  if [[ -r "$_dotfiles_antidote_candidate" ]]; then
+    _dotfiles_antidote_zsh="$_dotfiles_antidote_candidate"
+    break
+  fi
+done
+unset _dotfiles_antidote_candidate
+
+_dotfiles_antidote_bundle() {
+  local txt="$1" bundle="$2"
+  [[ -n "$_dotfiles_antidote_zsh" && -r "$txt" ]] || return 1
+  if [[ ! -s "$bundle" || "$txt" -nt "$bundle" ]]; then
+    mkdir -p "${bundle:h}"
+    if (( ! $+functions[antidote] )); then
+      source "$_dotfiles_antidote_zsh"
+    fi
+    antidote bundle < "$txt" >| "$bundle" 2>/dev/null || return 1
+  fi
+  source "$bundle"
+}
+
+# Pre-compinit Antidote bundle (completions fpath)
+_dotfiles_antidote_bundle "$ZSH/zsh/plugins-pre.txt" "$XDG_CACHE_HOME/zsh/plugins-pre.zsh" || true
+
+# Single cached compinit (rebuilt once every 24h)
+autoload -Uz compinit
+_dotfiles_zcompdump="$XDG_CACHE_HOME/zsh/zcompdump-${ZSH_VERSION}"
+mkdir -p "${_dotfiles_zcompdump:h}"
+() {
+  setopt local_options extended_glob
+  local stale=(${_dotfiles_zcompdump}(#qN.mh+24))
+  if [[ ! -s "$_dotfiles_zcompdump" ]] || (( ${#stale} )); then
+    compinit -d "$_dotfiles_zcompdump"
+  else
+    compinit -C -d "$_dotfiles_zcompdump"
+  fi
+}
+unset _dotfiles_zcompdump
+
+# Post-compinit Antidote bundle (fzf-tab, autosuggestions, fast-syntax-highlighting)
+_dotfiles_antidote_bundle "$ZSH/zsh/plugins-post.txt" "$XDG_CACHE_HOME/zsh/plugins-post.zsh" || true
+if (( $+functions[zsh-defer] )); then
+  zsh-defer -c 'FAST_HIGHLIGHT_STYLES[comment]="fg=#9399b2"'
+else
+  FAST_HIGHLIGHT_STYLES[comment]='fg=#9399b2'
+fi
+
+# Load completion configs after compinit & fzf-tab
+for file in ${(M)config_files:#*/completion.zsh}; do
+  source "$file"
+done
+unset config_files file _dotfiles_antidote_zsh
+
+# Interactive & navigation tool hooks (cached for fast startup)
+if (( $+commands[zoxide] )); then
+  _dotfiles_source_cached_hook "${commands[zoxide]}" "$XDG_CACHE_HOME/zsh/zoxide.zsh" "${commands[zoxide]}" init zsh
+fi
+
+if [[ -t 0 ]] && (( $+commands[fzf] )); then
+  _dotfiles_source_cached_hook "${commands[fzf]}" "$XDG_CACHE_HOME/zsh/fzf.zsh" "${commands[fzf]}" --zsh
+fi
+
+# Atuin after fzf so Atuin owns Ctrl+R while Up/Down retain prefix history search
+if [[ -t 0 ]] && (( $+commands[atuin] )); then
+  _dotfiles_source_cached_hook "${commands[atuin]}" "$XDG_CACHE_HOME/zsh/atuin.zsh" "${commands[atuin]}" init zsh --disable-up-arrow
+fi
+
+if (( $+commands[direnv] )); then
+  _dotfiles_source_cached_hook "${commands[direnv]}" "$XDG_CACHE_HOME/zsh/direnv.zsh" "${commands[direnv]}" hook zsh
+fi
+
+# Prompt (Starship primary, native Zsh Powerline fallback)
+[[ -r "$ZSH/zsh/prompt.zsh" ]] && source "$ZSH/zsh/prompt.zsh"
+
+# Ensure PATH contains only unique, absolute, non-empty directories
+typeset -U path PATH
+path=(${(M)path:#/*})
+export PATH
+
+if [[ "$PROFILE_STARTUP" == true ]]; then
+  zprof
+fi

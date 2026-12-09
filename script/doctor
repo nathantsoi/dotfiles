@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+#
+# Validate the dotfiles setup, syntax, ShellCheck, startup speed, and deferred items.
+
+set -euo pipefail
+
+DOTFILES_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=deferred.lib
+source "$DOTFILES_ROOT/script/deferred.lib"
+
+echo "Dotfiles doctor"
+echo
+
+echo "Script syntax"
+bash_scripts=(
+  "$DOTFILES_ROOT/script/setup"
+  "$DOTFILES_ROOT/script/doctor"
+  "$DOTFILES_ROOT/script/deferred-report"
+  "$DOTFILES_ROOT/script/deferred.lib"
+  "$DOTFILES_ROOT/script/brew.lib"
+  "$DOTFILES_ROOT/bin/search"
+  "$DOTFILES_ROOT/claude/install.sh"
+  "$DOTFILES_ROOT/debian/install.sh"
+  "$DOTFILES_ROOT/font/install.sh"
+  "$DOTFILES_ROOT/homebrew/install.sh"
+  "$DOTFILES_ROOT/mirror/install.sh"
+  "$DOTFILES_ROOT/tmux/install.sh"
+  "$DOTFILES_ROOT/vim/install.sh"
+)
+bash -n "${bash_scripts[@]}"
+echo "  ok bash scripts"
+
+if command -v shellcheck >/dev/null 2>&1; then
+  if shellcheck -S warning "${bash_scripts[@]}"; then
+    echo "  ok shellcheck"
+  else
+    echo "  warn shellcheck reported issues"
+  fi
+fi
+
+if command -v zsh >/dev/null 2>&1; then
+  zsh -n \
+    "$DOTFILES_ROOT/zsh/zshrc.symlink" \
+    "$DOTFILES_ROOT/zsh/aliases.zsh" \
+    "$DOTFILES_ROOT/zsh/completion.zsh" \
+    "$DOTFILES_ROOT/zsh/config.zsh" \
+    "$DOTFILES_ROOT/zsh/cuda.sh" \
+    "$DOTFILES_ROOT/zsh/fpath.zsh" \
+    "$DOTFILES_ROOT/zsh/help.zsh" \
+    "$DOTFILES_ROOT/zsh/lclaude.zsh" \
+    "$DOTFILES_ROOT/zsh/prompt.zsh" \
+    "$DOTFILES_ROOT/git/aliases.zsh" \
+    "$DOTFILES_ROOT/system/aliases.zsh" \
+    "$DOTFILES_ROOT/system/grc.zsh" \
+    "$DOTFILES_ROOT/system/keys.zsh" \
+    "$DOTFILES_ROOT/system/path.zsh"
+  echo "  ok zsh files"
+else
+  echo "  miss zsh"
+fi
+
+echo
+echo "Interactive shell"
+if command -v zsh >/dev/null 2>&1; then
+  zsh -i -c 'shell-help intro >/dev/null; shell-doctor' || echo "  zsh interactive check failed; run script/setup first"
+
+  echo
+  echo "Startup latency (warm)"
+  ms="$(zsh -c 'zmodload zsh/datetime; zsh -i -c exit >/dev/null 2>&1; t0=$EPOCHREALTIME; zsh -i -c exit >/dev/null 2>&1; t1=$EPOCHREALTIME; printf "%.0f" $(( (t1 - t0) * 1000 ))')"
+  if [[ "$ms" -le 150 ]]; then
+    echo "  ok   zsh startup: ${ms} ms (target <= 150 ms)"
+  else
+    echo "  warn zsh startup: ${ms} ms (exceeds 150 ms budget)"
+  fi
+else
+  echo "  zsh unavailable; run script/setup first"
+fi
+
+echo
+echo "Install mode"
+mode_file="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/install-mode"
+if [[ -s "$mode_file" ]]; then
+  mode="$(cat "$mode_file" 2>/dev/null || true)"
+  case "$mode" in
+    sudo) echo "  sudo (system packages via apt/Homebrew; sudo required to update)" ;;
+    user) echo "  user-local (no sudo; updates stay user-local)" ;;
+    *)    echo "  unknown: '$mode'" ;;
+  esac
+else
+  echo "  not recorded yet (run script/setup to record)"
+fi

@@ -1,0 +1,18 @@
+# Per-machine Git configuration template (generated to git/gitconfig.symlink by script/setup)
+
+[user]
+	name = AUTHORNAME
+	email = AUTHOREMAIL
+	# Optional SSH commit signing (recommended over GPG):
+	# signingkey = ~/.ssh/id_ed25519.pub
+
+[credential]
+	helper = GIT_CREDENTIAL_HELPER
+
+[include]
+	path = ~/.config/git/common.gitconfig
+
+# [gpg]
+# 	format = ssh
+# [commit]
+# 	gpgsign = true

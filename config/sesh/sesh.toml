@@ -1,0 +1,9 @@
+# sesh configuration -> ~/.config/sesh/sesh.toml
+
+[default_session]
+startup_command = "zsh"
+
+[[session]]
+name = "dotfiles"
+path = "~/.dotfiles"
+startup_command = "nvim"

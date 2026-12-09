@@ -1,0 +1,118 @@
+# Starship prompt — Catppuccin Mocha Powerline layout (macOS + Linux/HPC)
+"$schema" = 'https://starship.rs/config-schema.json'
+
+add_newline = false
+command_timeout = 500
+
+format = """\
+[░▒▓](fg:#89b4fa)\
+$username\
+$hostname\
+[ ](bg:#89b4fa)\
+[](fg:#89b4fa bg:#313244)\
+$directory\
+[](fg:#313244 bg:#45475a)\
+$git_branch\
+$git_status\
+[](fg:#45475a)\
+ """
+
+right_format = """\
+$status\
+${custom.slurm}\
+${custom.pixi}\
+$conda\
+$python\
+$aws\
+$cmd_duration\
+$time\
+"""
+
+[username]
+show_always = true
+style_user = "fg:#1e1e2e bg:#89b4fa bold"
+style_root = "fg:#1e1e2e bg:#f38ba8 bold"
+format = "[ $user]($style)"
+
+[hostname]
+ssh_only = true
+ssh_symbol = "@"
+style = "fg:#1e1e2e bg:#89b4fa bold"
+format = "[$ssh_symbol$hostname]($style)"
+
+[directory]
+style = "fg:#cdd6f4 bg:#313244"
+format = "[ $path ]($style)"
+truncation_length = 4
+truncation_symbol = "…/"
+truncate_to_repo = true
+read_only = " 󰌾"
+read_only_style = "fg:#f38ba8 bg:#313244"
+
+[git_branch]
+symbol = ""
+style = "fg:#cba6f7 bg:#45475a bold"
+format = "[ $symbol $branch]($style)"
+
+[git_status]
+style = "fg:#fab387 bg:#45475a"
+format = "([$all_status$ahead_behind]($style)) "
+conflicted = "!"
+ahead = "↑${count}"
+behind = "↓${count}"
+diverged = "↑${ahead_count}↓${behind_count}"
+untracked = "?"
+stashed = "≡"
+modified = "*"
+staged = "+"
+renamed = "»"
+deleted = "✘"
+
+[status]
+disabled = false
+style = "fg:#f38ba8 bold"
+format = "[$status]($style) "
+
+[conda]
+symbol = "🅒 "
+style = "fg:#a6e3a1"
+format = "[$symbol$environment]($style) "
+ignore_base = true
+
+[python]
+symbol = "🐍 "
+style = "fg:#f9e2af"
+format = "[$symbol$virtualenv]($style) "
+detect_extensions = []
+detect_files = []
+detect_folders = []
+
+[aws]
+style = "fg:#fab387"
+format = "[aws:$profile]($style) "
+force_display = false
+
+[cmd_duration]
+min_time = 2000
+style = "fg:#fab387"
+format = "[took $duration]($style) "
+
+[time]
+disabled = false
+time_format = "%H:%M"
+style = "fg:#9399b2"
+format = "[$time]($style)"
+
+[custom.slurm]
+when = 'test -n "$SLURM_JOB_ID"'
+command = 'printf "%s" "$SLURM_JOB_ID"'
+symbol = "⚡slurm:"
+style = "fg:#94e2d5 bold"
+format = "[$symbol$output]($style) "
+
+[custom.pixi]
+when = 'test -n "$PIXI_ENVIRONMENT_NAME"'
+command = 'printf "%s" "$PIXI_ENVIRONMENT_NAME"'
+symbol = "pixi:"
+style = "fg:#f5c2e7"
+format = "[$symbol$output]($style) "

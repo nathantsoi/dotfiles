@@ -1,0 +1,6 @@
+.DS_Store
+cache
+git/gitconfig.symlink
+
+# Machine-local configuration & secrets (never tracked)
+zsh/user-config.zsh.local
