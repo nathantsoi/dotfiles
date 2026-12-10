@@ -20,6 +20,12 @@ fi
 
 [[ -r "$HOME/.localrc" ]] && source "$HOME/.localrc"
 
+# Fall back when the host lacks this terminal's terminfo (e.g. xterm-ghostty over
+# SSH to a box where ghostty's ssh-terminfo sync failed and we have no sudo).
+if [[ -n "$TERM" && "$TERM" != dumb ]] && (( $+commands[infocmp] )) && ! infocmp "$TERM" &>/dev/null; then
+  export TERM=xterm-256color
+fi
+
 export ZSH="$HOME/.dotfiles"
 export LANG="${LANG:-en_US.UTF-8}"
 export PAGER="less -FRX"
