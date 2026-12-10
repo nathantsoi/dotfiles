@@ -4,3 +4,7 @@ git/gitconfig.symlink
 
 # Machine-local configuration & secrets (never tracked)
 zsh/user-config.zsh.local
+
+# Local Vim state and legacy plugin checkouts
+vim/vim.symlink/.netrwhist
+vim/vim.symlink/bundle/

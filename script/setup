@@ -102,6 +102,18 @@ resolve_install_mode() {
     fi
   fi
 
+  # A sticky 'user' mode is often just a first run without cached sudo
+  # credentials. If sudo works now, offer to upgrade instead of staying stuck.
+  if [[ "$mode" == "user" && "$from_file" == true && "$HAS_SUDO" == true && -t 0 ]]; then
+    local answer
+    user "sudo is available, but recorded install mode is 'user-local'. Switch to a sudo install? [y/N]"
+    read -r -n 1 answer
+    printf "\n"
+    case "$answer" in
+      y|Y) mode="sudo"; MODE_EXPLICIT=true ;;
+    esac
+  fi
+
   mkdir -p "$(dirname "$MODE_FILE")"
   printf '%s\n' "$mode" > "$MODE_FILE"
   INSTALL_MODE="$mode"
@@ -113,7 +125,7 @@ resolve_install_mode() {
   else
     if [[ -n "${DOTFILES_INSTALL_MODE:-}" ]]; then
       :
-    elif [[ "$HAS_SUDO" == true ]]; then
+    elif [[ "$HAS_SUDO" == true && "$from_file" == true ]]; then
       warn "sudo is available, but recorded install mode is 'user-local'; staying user-local"
       warn "for a sudo install instead: DOTFILES_INSTALL_MODE=sudo script/setup"
     elif [[ "$from_file" == false ]] && have sudo; then
@@ -707,6 +719,13 @@ main() {
 
   if [[ "$OS" == "Darwin" && -n "${SUDO_USER:-}" && "${SUDO_USER:-}" != "$(whoami)" ]]; then
     fail "don't run script/setup as another user via sudo on macOS. Run it as '$SUDO_USER' directly."
+  fi
+
+  # `sudo script/setup` runs as root with HOME=/root, so dotfiles would land in
+  # root's home and the state files would be root-owned. Plain root (no
+  # SUDO_USER, e.g. a container) is still allowed.
+  if [[ "${EUID:-$(id -u)}" -eq 0 && -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+    fail "don't run script/setup with sudo. Run 'sudo -v' first, then 'script/setup' as '$SUDO_USER'."
   fi
 
   detect_privileges
