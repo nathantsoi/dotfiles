@@ -24,7 +24,8 @@ bottom = "latest"
 sd = "latest"
 "aqua:ouch-org/ouch" = "latest"
 hyperfine = "latest"
-"aqua:tldr-pages/tlrc" = "latest"
+# tlrc has no linux/arm64 build in aqua; skip it there
+"aqua:tldr-pages/tlrc" = { version = "latest", os = ["macos", "linux-x64", "windows"] }
 
 # TUIs & editors
 lazygit = "latest"
