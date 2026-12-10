@@ -270,7 +270,6 @@ install_linux_packages() {
     tmux
     tree
     unzip
-    vim
     zsh
   )
 

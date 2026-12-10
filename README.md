@@ -51,7 +51,7 @@ You can pull up the built-in cheat sheet in any shell with `shell-help` (or `?`)
 - **`rgi [query]`:** Live **ripgrep** + `fzf` content search with highlighted line preview → opens Neovim directly at the matching line.
 - **`rg` / `search <pattern>` / `fd` (`ffind`):** Fast content and filename search respecting `.gitignore`.
 - **`b <file>` / `bp <file>`:** **`bat`** syntax-highlighted viewer (`bp` = `--paging=never`). `man <cmd>` also uses `bat` for colorized man pages.
-- **`nvim` (`v` / `vi` / `e [path]`):** Catppuccin Mocha Lua Neovim ([`config/nvim/`](config/nvim/)) with `lazy.nvim`, `treesitter`, `gitsigns`, `lualine`, LSP/Mason, native OSC 52 clipboard over SSH, and a lean zero-plugin `vim` fallback ([`vim/vimrc.symlink`](vim/vimrc.symlink)):
+- **`nvim` (`v` / `vi` / `vim` / `e [path]`):** Catppuccin Mocha Lua Neovim ([`config/nvim/`](config/nvim/)) with `lazy.nvim`, `treesitter`, `gitsigns`, `lualine`, LSP/Mason, native OSC 52 clipboard over SSH (`vim` is aliased to `nvim`):
   - `<C-p>` or `<Space>ff` — fuzzy find files (`fzf-lua`)
   - `<Space>fg` — live grep across project
   - `<Space>fb` / `<S-h>` / `<S-l>` / `<Space>bd` — list / prev / next / close buffers

@@ -30,6 +30,6 @@ apt_install update
 
 for package in \
   bash build-essential ca-certificates cmake curl fontconfig fonts-firacode \
-  git ncdu python3 sqlite3 tmux tree unzip vim zsh; do
+  git ncdu python3 sqlite3 tmux tree unzip zsh; do
   apt_install install -y "$package" || true
 done

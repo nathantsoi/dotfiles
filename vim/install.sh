@@ -3,7 +3,7 @@
 set -euo pipefail
 
 if ! command -v nvim >/dev/null 2>&1; then
-  echo "nvim is not installed yet; skipping Lazy plugin sync (vim fallback remains ready)" >&2
+  echo "nvim is not installed yet; skipping Lazy plugin sync" >&2
   exit 0
 fi
 

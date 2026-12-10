@@ -51,6 +51,7 @@ fi
 if (( $+commands[nvim] )); then
   alias v='nvim'
   alias vi='nvim'
+  alias vim='nvim'
 fi
 
 if (( $+commands[lazygit] )); then

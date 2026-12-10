@@ -87,7 +87,7 @@ return {
     event = "VeryLazy",
     opts = {
       options = {
-        theme = "catppuccin",
+        theme = "catppuccin-mocha",
         icons_enabled = false,
         section_separators = "",
         component_separators = "|",
