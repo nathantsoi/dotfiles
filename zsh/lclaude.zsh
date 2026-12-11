@@ -8,6 +8,7 @@
 #   export LCLAUDE_GLM_PORT="8002"
 #   export LCLAUDE_ABLITERATED_PORT="8003"
 #   export LCLAUDE_KIMI_PORT="8004"
+#   export LCLAUDE_DEEPSEEK_PORT="8005"
 #   export LCLAUDE_QWEN4_HOST="10.x.x.x"
 #   export LCLAUDE_QWEN4_PORT="8000"
 
@@ -96,6 +97,11 @@ qwen4abliterated() {
 
 kimi31pro() {
   _lclaude_proxy_run "kimi-k3.1-pro" "${LCLAUDE_KIMI_PORT:-8004}" 1048576 "$@"
+}
+
+deepseek41flash() {
+  local LCLAUDE_NODE_PORT="${LCLAUDE_DEEPSEEK_NODE_PORT:-8006}"
+  _lclaude_proxy_run "huihui-deepseek-v4.1-flash-abliterated" "${LCLAUDE_DEEPSEEK_PORT:-8005}" 1048576 "$@"
 }
 
 # Look up the node running a glm53 Slurm job via squeue, then connect to it.
