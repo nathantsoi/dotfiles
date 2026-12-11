@@ -8,6 +8,8 @@
 #   export LCLAUDE_GLM_PORT="8002"
 #   export LCLAUDE_ABLITERATED_PORT="8003"
 #   export LCLAUDE_KIMI_PORT="8004"
+#   export LCLAUDE_QWEN4_HOST="10.x.x.x"
+#   export LCLAUDE_QWEN4_PORT="8000"
 
 function lclaude() {
   local window="${LCLAUDE_DEFAULT_WINDOW:-1048576}"
@@ -85,6 +87,11 @@ glm53flashabliterated() {
 
 qwen38abliterated() {
   _lclaude_proxy_run "huihui-qwen3.8-27b-abliterated" "${LCLAUDE_ABLITERATED_PORT:-8003}" 262144 "$@"
+}
+
+qwen4abliterated() {
+  local LCLAUDE_PROXY_HOST="${LCLAUDE_QWEN4_HOST:-${LCLAUDE_PROXY_HOST:-127.0.0.1}}"
+  _lclaude_proxy_run "atomicchat-qwen4-35b-a3b-uncensored" "${LCLAUDE_QWEN4_PORT:-${LCLAUDE_NODE_PORT:-8000}}" 524288 "$@"
 }
 
 kimi31pro() {

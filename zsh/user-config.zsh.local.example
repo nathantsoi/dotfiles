@@ -40,6 +40,8 @@ export DOTFILES_REPO_HOST="github.com"
 # export LCLAUDE_GLM_PORT="8002"
 # export LCLAUDE_ABLITERATED_PORT="8003"
 # export LCLAUDE_KIMI_PORT="8004"
+# export LCLAUDE_QWEN4_HOST="10.x.x.x"
+# export LCLAUDE_QWEN4_PORT="8000"
 
 # Personal project / SDK paths
 export PICO_SDK_PATH="$HOME/src/embedded/pico-sdk"

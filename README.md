@@ -88,7 +88,7 @@ You can pull up the built-in cheat sheet in any shell with `shell-help` (or `?`)
 - **Mise ([`config/mise/config.toml`](config/mise/config.toml)):** `mise ls`, `mise upgrade`, `mise use node@22` — manages cross-platform CLI tools and runtimes (replaces `nvm`/`pyenv`/`rbenv`).
 - **`conda` / `mamba`:** Lazy-loaded on first call (0 ms startup cost); `uv` and `pixi` ready for Python/Conda-forge projects.
 - **Utilities:** `extract <archive>` (uses **`ouch`**), `sd <old> <new> <files>` (cleaner `sed`), `hyperfine '<cmd>'` (benchmarking), `btm` (system monitor), `duf` / `dust` / `ncdu` (disk usage), `tldr <cmd>` (concise examples), `clipcopy` / `clippaste` / `fmtjson` (formats clipboard JSON via `jq`), `pubkey` (copies `~/.ssh/id_ed25519.pub`), `tp <host> <port>` (SSH local tunnel).
-- **Local/HPC LLMs ([`zsh/lclaude.zsh`](zsh/lclaude.zsh)):** `lclaude`, `glm53flash [node]`, `kimi31pro [node]`, `hglm53flash` (finds running Slurm job node via `squeue`) — pass extra args through and read private gateway IPs from gitignored `zsh/user-config.zsh.local`.
+- **Local/HPC LLMs ([`zsh/lclaude.zsh`](zsh/lclaude.zsh)):** `lclaude`, `glm53flash [node]`, `kimi31pro [node]`, `qwen4abliterated [node]`, `hglm53flash` (finds running Slurm job node via `squeue`) — pass extra args through and read private gateway IPs from gitignored `zsh/user-config.zsh.local`.
 - **Diagnostics:** `shell-help [topic]` (or `?`), `shell-doctor`, and `script/doctor`.
 
 ---
