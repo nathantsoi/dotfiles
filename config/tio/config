@@ -1,0 +1,16 @@
+# Global tio configuration -> ~/.config/tio/config
+# Keybindings inside tio:
+#   Ctrl-t q   Quit
+#   Ctrl-t ?   List available commands
+#   Ctrl-t t   Toggle line timestamps
+#   Ctrl-t b   Switch baud rate interactively
+#   Ctrl-t h   Toggle hexadecimal mode
+#   Ctrl-t l   Clear screen
+
+[default]
+baudrate = 115200
+databits = 8
+parity = none
+stopbits = 1
+flow = none
+color = 14

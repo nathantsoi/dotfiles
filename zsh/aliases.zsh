@@ -229,6 +229,71 @@ mc() { mirror client -h "$@" }
 # Python debugger shortcut
 python3d() { python3 -m pdb -c continue "$@" }
 
+# USB serial console helper via tio (falls back to screen):
+#   serial              auto-connects if 1 USB serial port is present, or opens fzf picker
+#   serial 9600         same, overriding baud rate
+#   serial [tio args]   forwards directly to tio (e.g. serial -b 9600 /dev/cu.usbserial-0001)
+serial() {
+  local baud="" port=""
+  local -a ports=()
+
+  if (( $# == 1 )) && [[ "$1" == <-> ]]; then
+    baud="$1"
+    shift
+  fi
+
+  if (( $# > 0 )); then
+    if (( $+commands[tio] )); then
+      tio "$@"
+      return
+    elif (( $+commands[screen] )) && [[ -c "$1" ]]; then
+      screen "$1" "${2:-115200}"
+      return
+    else
+      print -u2 "serial: tio is not installed (run: script/setup or brew install tio)"
+      return 1
+    fi
+  fi
+
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    ports=( /dev/cu.usb*(N) /dev/cu.SLAB*(N) /dev/cu.wch*(N) )
+    ports=( ${(u)ports} )
+  else
+    ports=( /dev/serial/by-id/*(N) )
+    (( ${#ports} == 0 )) && ports=( /dev/ttyUSB*(N) /dev/ttyACM*(N) )
+  fi
+
+  if (( ${#ports} == 0 )); then
+    print -u2 "serial: no USB serial device detected"
+    (( $+commands[tio] )) && tio --list
+    return 1
+  elif (( ${#ports} == 1 )); then
+    port="${ports[1]}"
+  elif (( $+commands[fzf] )); then
+    port=$(print -rl -- "${ports[@]}" | fzf --height=~40% --layout=reverse --prompt='serial> ') || return 0
+  else
+    print -u2 "serial: multiple ports found; pass one explicitly:"
+    print -rl -- "  ${^ports[@]}" >&2
+    return 1
+  fi
+
+  [[ -n "$port" ]] || return 0
+
+  if (( $+commands[tio] )); then
+    if [[ -n "$baud" ]]; then
+      tio -b "$baud" "$port"
+    else
+      tio "$port"
+    fi
+  elif (( $+commands[screen] )); then
+    print -u2 "serial: tio not found; falling back to screen (Ctrl-A K to quit)"
+    screen "$port" "${baud:-115200}"
+  else
+    print -u2 "serial: neither tio nor screen is installed"
+    return 1
+  fi
+}
+
 # macOS-only helpers (guarded cleanly so Linux never gets broken aliases)
 if [[ "$(uname -s)" == "Darwin" ]]; then
   alias lsusb='system_profiler SPUSBDataType'

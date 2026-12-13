@@ -277,6 +277,7 @@ install_linux_packages() {
     ffmpeg
     imagemagick
     postgresql-client
+    tio
     watchman
   )
 

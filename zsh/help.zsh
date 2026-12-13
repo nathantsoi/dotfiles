@@ -183,6 +183,7 @@ Modern CLI, Runtimes & AI
   delta / sd / ouch          Git diff pager / modern sed / archive extractor
   duf / dust / btm / tlrc    Disk / tree size / system monitor / tldr pages
   hyperfine / shellcheck     Benchmarking / shell script linting & shfmt
+  tio / serial [baud]        Auto-reconnecting USB serial console (fzf port picker)
   uv / pixi / conda          Python/Conda-forge tooling (conda lazy-loaded)
   lclaude / hglm53flash      Claude Code against local/Slurm vLLM gateway
 EOF
@@ -282,6 +283,7 @@ EOF
   _doctor_one yt-dlp yt-dlp
   _doctor_one watchman watchman
   _doctor_one sqlite3 sqlite3
+  _doctor_one tio tio
   _doctor_one claude claude
 
   command cat <<'EOF'
