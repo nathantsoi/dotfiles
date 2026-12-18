@@ -43,6 +43,8 @@ export DOTFILES_REPO_HOST="github.com"
 # export LCLAUDE_DEEPSEEK_PORT="8005"
 # export LCLAUDE_QWEN4_HOST="10.x.x.x"
 # export LCLAUDE_QWEN4_PORT="8000"
+# export LCLAUDE_QWEN4_LOCAL_HOST="100.x.y.z"
+# export LCLAUDE_QWEN4_LOCAL_PORT="8000"
 
 # Personal project / SDK paths
 export PICO_SDK_PATH="$HOME/src/embedded/pico-sdk"

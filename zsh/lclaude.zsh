@@ -11,6 +11,8 @@
 #   export LCLAUDE_DEEPSEEK_PORT="8005"
 #   export LCLAUDE_QWEN4_HOST="10.x.x.x"
 #   export LCLAUDE_QWEN4_PORT="8000"
+#   export LCLAUDE_QWEN4_LOCAL_HOST="100.x.y.z"
+#   export LCLAUDE_QWEN4_LOCAL_PORT="8000"
 
 function lclaude() {
   local window="${LCLAUDE_DEFAULT_WINDOW:-1048576}"
@@ -88,6 +90,16 @@ glm53flashabliterated() {
 
 qwen38abliterated() {
   _lclaude_proxy_run "huihui-qwen3.8-27b-abliterated" "${LCLAUDE_ABLITERATED_PORT:-8003}" 262144 "$@"
+}
+
+qwen4() {
+  local host="${LCLAUDE_QWEN4_LOCAL_HOST:-}"
+  if [[ -z "$host" ]] && (( $+commands[tailscale] )); then
+    host="$(tailscale ip -4 2>/dev/null | head -n 1)"
+  fi
+  local LCLAUDE_PROXY_HOST="${host:-127.0.0.1}"
+  local LCLAUDE_NODE_PORT="${LCLAUDE_QWEN4_LOCAL_PORT:-8000}"
+  _lclaude_proxy_run "qwen4-35b-a3b" "$LCLAUDE_NODE_PORT" 524288 "$@"
 }
 
 qwen4abliterated() {
