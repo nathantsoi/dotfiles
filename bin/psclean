@@ -1,0 +1,976 @@
+#!/usr/bin/env python3
+"""Inspect running processes, listening ports, Docker containers, and systemd services,
+and interactively stop or disable old/unwanted items.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import platform
+import pwd
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from typing import Iterable
+
+IS_LINUX = platform.system() == "Linux"
+IS_MACOS = platform.system() == "Darwin"
+
+BOILERPLATE_PROC_RE = re.compile(
+    r"(?i)"
+    r"(?:^|/|\s)(?:"
+    r"systemd|sd-pam|dbus-daemon|dbus-broker|"
+    r"gnome-[a-z0-9_.-]+|gsd-[a-z0-9_.-]+|gvfs[a-z0-9_.-]*|"
+    r"pipewire(?:-pulse)?|wireplumber|filter-chain|"
+    r"xdg-(?:desktop-portal[a-z0-9_.-]*|document-portal|permission-store)|"
+    r"at-spi[a-z0-9_.-]*|ibus-[a-z0-9_.-]*|dconf-service|"
+    r"evolution-[a-z0-9_.-]+|tracker-miner-[a-z0-9_.-]+|"
+    r"Xorg|Xwayland|mutter-[a-z0-9_.-]+|gdm-[a-z0-9_.-]+|"
+    r"ssh-agent|gcr-ssh-agent|gpg-agent|"
+    r"snapd-desktop-integration|user-session-helper|"
+    r"goa-daemon|goa-identity-service|indicator-[a-z0-9_.-]+|"
+    r"update-notifier|tumblerd|xfconfd|pulseaudio|"
+    r"antigravity|language_server|chrome_crashpad_handler|"
+    r"login|sshd|tmux:\s*client|-?(?:zsh|bash|fish)"
+    r")(?:\s|$)"
+)
+
+BOILERPLATE_USER_SVC_RE = re.compile(
+    r"(?i)^(?:"
+    r"at-spi-dbus-bus|dbus|dconf|"
+    r"evolution-(?:addressbook-factory|calendar-factory|source-registry)|"
+    r"filter-chain|gcr-ssh-agent|gnome-[a-z0-9_@.-]+|"
+    r"gvfs-[a-z0-9_.-]+|org\.freedesktop\.IBus\.[a-z0-9_.-]+|"
+    r"org\.gnome\.[a-z0-9_.-]+|pipewire(?:-pulse)?|wireplumber|"
+    r"snap\.firmware-updater\.[a-z0-9_.-]+|snap\.snapd-desktop-integration\.[a-z0-9_.-]+|"
+    r"tracker-miner-fs-3|xdg-[a-z0-9_.-]+"
+    r")\.service$"
+)
+
+CORE_SYSTEM_SVC_RE = re.compile(
+    r"^(?:"
+    r"accounts-daemon|avahi-daemon|bluetooth|colord|containerd|cron|dbus|"
+    r"fwupd|gdm|kerneloops|ModemManager|NetworkManager|polkit|"
+    r"power-profiles-daemon|rsyslog|rtkit-daemon|snapd|switcheroo-control|"
+    r"systemd-[a-z0-9_.-]+|udisks2|unattended-upgrades|upower|"
+    r"user@[0-9]+|wpa_supplicant"
+    r")\.service$"
+)
+
+
+class Colors:
+    def __init__(self, enabled: bool) -> None:
+        self.enabled = enabled
+
+    def wrap(self, code: str, text: str) -> str:
+        if not self.enabled:
+            return text
+        return f"\033[{code}m{text}\033[0m"
+
+    def bold(self, text: str) -> str:
+        return self.wrap("1", text)
+
+    def dim(self, text: str) -> str:
+        return self.wrap("2", text)
+
+    def cyan(self, text: str) -> str:
+        return self.wrap("36", text)
+
+    def yellow(self, text: str) -> str:
+        return self.wrap("33", text)
+
+    def green(self, text: str) -> str:
+        return self.wrap("32", text)
+
+    def red(self, text: str) -> str:
+        return self.wrap("31", text)
+
+    def magenta(self, text: str) -> str:
+        return self.wrap("35", text)
+
+
+C = Colors(sys.stdout.isatty() and os.environ.get("NO_COLOR") is None)
+
+
+@dataclass
+class ProcInfo:
+    pid: int
+    ppid: int
+    user: str
+    elapsed: int
+    rss_kb: int
+    stat: str
+    cmd: str
+    ports: list[str] = field(default_factory=list)
+
+
+@dataclass
+class PortListener:
+    bind: str
+    port: int
+    pid: int | None
+    proc_name: str
+    user: str = "-"
+    elapsed: int | None = None
+    rss_kb: int | None = None
+    cmd: str = "-"
+
+
+@dataclass
+class DockerContainer:
+    name: str
+    image: str
+    status: str
+    restart_policy: str
+    ports: str
+
+
+@dataclass
+class SystemdUnit:
+    unit: str
+    load: str
+    active: str
+    sub: str
+    description: str
+
+
+def run_cmd(cmd: list[str], timeout: float = 5.0) -> tuple[int, str, str]:
+    try:
+        res = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        return res.returncode, res.stdout, res.stderr
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 1, "", str(exc)
+
+
+def parse_duration(spec: str) -> int:
+    raw = spec.strip().lower()
+    if raw in {"0", "0s", "0m", "0h", "0d"}:
+        return 0
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([smhdw]?)", raw)
+    if not match:
+        raise argparse.ArgumentTypeError(
+            f"invalid duration '{spec}' (expected e.g. 30m, 2h, 1d, or seconds)"
+        )
+    value = float(match.group(1))
+    unit = match.group(2) or "s"
+    mult = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[unit]
+    return int(value * mult)
+
+
+def format_age(seconds: int | None) -> str:
+    if seconds is None or seconds < 0:
+        return "-"
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes, sec = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes}m{sec:02d}s" if minutes < 10 else f"{minutes}m"
+    hours, minutes = divmod(minutes, 60)
+    if hours < 48:
+        return f"{hours}h{minutes:02d}m"
+    days, hours = divmod(hours, 24)
+    return f"{days}d{hours}h"
+
+
+def format_rss(rss_kb: int | None) -> str:
+    if rss_kb is None or rss_kb < 0:
+        return "-"
+    if rss_kb < 1024:
+        return f"{rss_kb}K"
+    mb = rss_kb / 1024.0
+    if mb < 1024:
+        return f"{mb:.0f}M" if mb >= 10 else f"{mb:.1f}M"
+    return f"{mb / 1024.0:.2f}G"
+
+
+def truncate(text: str, width: int) -> str:
+    text = " ".join(text.split())
+    if len(text) <= width:
+        return text
+    if width <= 3:
+        return text[:width]
+    return text[: width - 3] + "..."
+
+
+def parse_etime(etime: str) -> int:
+    """Parse ps `etime` format `[[dd-]hh:]mm:ss` into seconds."""
+    s = etime.strip()
+    days = 0
+    if "-" in s:
+        d_part, s = s.split("-", 1)
+        days = int(d_part)
+    parts = [int(p) for p in s.split(":")]
+    if len(parts) == 2:
+        hours, mins, secs = 0, parts[0], parts[1]
+    elif len(parts) == 3:
+        hours, mins, secs = parts
+    else:
+        return 0
+    return days * 86400 + hours * 3600 + mins * 60 + secs
+
+
+def current_user() -> str:
+    try:
+        return pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        return os.environ.get("USER", str(os.getuid()))
+
+
+def ancestor_pids() -> set[int]:
+    """Return PID 1, self PID, and all ancestor PIDs up to init."""
+    protected = {1, os.getpid()}
+    if not IS_LINUX:
+        ppid = os.getppid()
+        if ppid > 1:
+            protected.add(ppid)
+        return protected
+
+    pid = os.getpid()
+    seen: set[int] = set()
+    while pid > 1 and pid not in seen:
+        seen.add(pid)
+        protected.add(pid)
+        try:
+            with open(f"/proc/{pid}/stat", "r", encoding="utf-8", errors="replace") as fh:
+                content = fh.read()
+            rparen = content.rfind(")")
+            if rparen == -1:
+                break
+            fields = content[rparen + 2 :].split()
+            pid = int(fields[1])  # ppid is field index 1 after ') '
+        except (OSError, ValueError, IndexError):
+            break
+    return protected
+
+
+def get_processes() -> dict[int, ProcInfo]:
+    procs: dict[int, ProcInfo] = {}
+    if IS_LINUX:
+        cmd = ["ps", "-eo", "pid=,ppid=,user:32=,etimes=,rss=,stat=,args="]
+        rc, out, _ = run_cmd(cmd)
+        if rc != 0:
+            return procs
+        for line in out.splitlines():
+            m = re.match(
+                r"^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$",
+                line,
+            )
+            if not m:
+                continue
+            pid = int(m.group(1))
+            procs[pid] = ProcInfo(
+                pid=pid,
+                ppid=int(m.group(2)),
+                user=m.group(3),
+                elapsed=int(m.group(4)),
+                rss_kb=int(m.group(5)),
+                stat=m.group(6),
+                cmd=m.group(7).strip(),
+            )
+    else:
+        cmd = ["ps", "-eo", "pid=,ppid=,user=,etime=,rss=,stat=,args="]
+        rc, out, _ = run_cmd(cmd)
+        if rc != 0:
+            return procs
+        for line in out.splitlines():
+            m = re.match(
+                r"^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\S+)\s+(.*)$",
+                line,
+            )
+            if not m:
+                continue
+            pid = int(m.group(1))
+            procs[pid] = ProcInfo(
+                pid=pid,
+                ppid=int(m.group(2)),
+                user=m.group(3),
+                elapsed=parse_etime(m.group(4)),
+                rss_kb=int(m.group(5)),
+                stat=m.group(6),
+                cmd=m.group(7).strip(),
+            )
+    return procs
+
+
+def find_system_ss() -> str | None:
+    """Locate the real iproute2 `ss` binary, avoiding ~/.dotfiles/bin/ss."""
+    for candidate in ("/usr/bin/ss", "/bin/ss", "/sbin/ss", "/usr/sbin/ss"):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def split_host_port(addr: str) -> tuple[str, int] | None:
+    if ":" not in addr:
+        return None
+    if addr.startswith("["):
+        m = re.match(r"^\[([^\]]+)\]:(\d+)$", addr)
+        if m:
+            return m.group(1), int(m.group(2))
+    host, _, port_s = addr.rpartition(":")
+    if port_s.isdigit():
+        return host, int(port_s)
+    return None
+
+
+def get_listening_ports(procs: dict[int, ProcInfo]) -> list[PortListener]:
+    listeners: list[PortListener] = []
+    seen_keys: set[tuple[str, int, int | None]] = set()
+
+    ss_bin = find_system_ss() if IS_LINUX else None
+    if ss_bin:
+        rc, out, _ = run_cmd([ss_bin, "-tlpn"])
+        if rc == 0:
+            for line in out.splitlines():
+                if not line.startswith("LISTEN"):
+                    continue
+                parts = line.split(None, 5)
+                if len(parts) < 5:
+                    continue
+                hp = split_host_port(parts[3])
+                if not hp:
+                    continue
+                bind, port = hp
+                pid: int | None = None
+                proc_name = "-"
+                if len(parts) >= 6:
+                    m = re.search(r'\("([^"]+)",pid=(\d+),', parts[5])
+                    if m:
+                        proc_name = m.group(1)
+                        pid = int(m.group(2))
+                key = (bind, port, pid)
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                p = procs.get(pid) if pid is not None else None
+                listeners.append(
+                    PortListener(
+                        bind=bind,
+                        port=port,
+                        pid=pid,
+                        proc_name=proc_name,
+                        user=p.user if p else "-",
+                        elapsed=p.elapsed if p else None,
+                        rss_kb=p.rss_kb if p else None,
+                        cmd=p.cmd if p else proc_name,
+                    )
+                )
+
+    if not listeners and shutil.which("lsof"):
+        rc, out, _ = run_cmd(["lsof", "-iTCP", "-sTCP:LISTEN", "-P", "-n", "-F", "pcun"])
+        if rc == 0:
+            cur_pid: int | None = None
+            cur_cmd = "-"
+            cur_user = "-"
+            for line in out.splitlines():
+                if not line:
+                    continue
+                tag, val = line[0], line[1:]
+                if tag == "p":
+                    cur_pid = int(val) if val.isdigit() else None
+                elif tag == "c":
+                    cur_cmd = val
+                elif tag == "u":
+                    cur_user = val
+                elif tag == "n":
+                    hp = split_host_port(val)
+                    if not hp:
+                        continue
+                    bind, port = hp
+                    key = (bind, port, cur_pid)
+                    if key in seen_keys:
+                        continue
+                    seen_keys.add(key)
+                    p = procs.get(cur_pid) if cur_pid is not None else None
+                    listeners.append(
+                        PortListener(
+                            bind=bind,
+                            port=port,
+                            pid=cur_pid,
+                            proc_name=cur_cmd,
+                            user=p.user if p else cur_user,
+                            elapsed=p.elapsed if p else None,
+                            rss_kb=p.rss_kb if p else None,
+                            cmd=p.cmd if p else cur_cmd,
+                        )
+                    )
+
+    for item in listeners:
+        if item.pid is not None and item.pid in procs:
+            tag = f"{item.port}"
+            if tag not in procs[item.pid].ports:
+                procs[item.pid].ports.append(tag)
+
+    listeners.sort(key=lambda x: (x.port, x.bind, x.pid or 0))
+    return listeners
+
+
+def get_docker_containers() -> tuple[list[DockerContainer], str | None]:
+    if not shutil.which("docker"):
+        return [], None
+    rc, out, err = run_cmd(["docker", "ps", "-q"], timeout=4.0)
+    if rc != 0:
+        if "permission denied" in err.lower() or "cannot connect" in err.lower():
+            return [], err.strip().splitlines()[0]
+        return [], None
+    ids = [line.strip() for line in out.splitlines() if line.strip()]
+    if not ids:
+        return [], None
+    fmt = (
+        "{{.Name}}\t{{.Config.Image}}\t{{.State.Status}}\t"
+        "{{.HostConfig.RestartPolicy.Name}}\t"
+        "{{range $p,$conf := .NetworkSettings.Ports}}"
+        "{{if $conf}}{{$p}}->{{range $conf}}{{.HostIp}}:{{.HostPort}}{{end}} {{end}}"
+        "{{end}}"
+    )
+    rc, out, err = run_cmd(["docker", "inspect", "--format", fmt, *ids], timeout=5.0)
+    if rc != 0:
+        return [], err.strip()
+    containers: list[DockerContainer] = []
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 4:
+            continue
+        containers.append(
+            DockerContainer(
+                name=parts[0].lstrip("/"),
+                image=parts[1],
+                status=parts[2],
+                restart_policy=parts[3] or "no",
+                ports=parts[4].strip() if len(parts) > 4 else "",
+            )
+        )
+    containers.sort(key=lambda c: c.name)
+    return containers, None
+
+
+def get_systemd_units(user: bool = True) -> list[SystemdUnit]:
+    if not IS_LINUX or not shutil.which("systemctl"):
+        return []
+    cmd = ["systemctl"]
+    if user:
+        cmd.append("--user")
+    cmd.extend(["list-units", "--type=service", "--all", "--no-legend", "--no-pager"])
+    rc, out, _ = run_cmd(cmd, timeout=5.0)
+    if rc != 0:
+        return []
+    units: list[SystemdUnit] = []
+    for line in out.splitlines():
+        clean = line.lstrip("● ").strip()
+        if not clean:
+            continue
+        parts = clean.split(None, 4)
+        if len(parts) < 4:
+            continue
+        units.append(
+            SystemdUnit(
+                unit=parts[0],
+                load=parts[1],
+                active=parts[2],
+                sub=parts[3],
+                description=parts[4] if len(parts) > 4 else "",
+            )
+        )
+    return units
+
+
+def is_interesting_user_unit(u: SystemdUnit, show_all: bool) -> bool:
+    if u.active in {"failed", "activating", "deactivating", "reloading"}:
+        return True
+    if u.active != "active":
+        return False
+    if show_all:
+        return True
+    return not BOILERPLATE_USER_SVC_RE.match(u.unit)
+
+
+def is_interesting_proc(
+    p: ProcInfo, me: str, min_age: int, show_all: bool, protected: set[int]
+) -> bool:
+    if p.pid in protected:
+        return False
+    if p.user != me:
+        return False
+    if p.stat.startswith("Z"):
+        return False
+    if p.elapsed < min_age:
+        return False
+    if show_all:
+        return True
+    return not BOILERPLATE_PROC_RE.search(p.cmd)
+
+
+def print_header(title: str) -> None:
+    print(C.bold(C.cyan(f"== {title} ==")))
+
+
+def render_ports(listeners: list[PortListener]) -> None:
+    print_header("Listening TCP Ports")
+    if not listeners:
+        print("  (none)")
+        return
+    print(
+        C.dim(
+            f"  {'PORT':<6} {'BIND':<18} {'PID':<8} {'USER':<10} {'AGE':<8} {'RSS':<7} COMMAND"
+        )
+    )
+    for l in listeners:
+        pid_s = str(l.pid) if l.pid is not None else "-"
+        age_s = format_age(l.elapsed)
+        rss_s = format_rss(l.rss_kb)
+        bind_s = truncate(l.bind, 18)
+        cmd_s = truncate(l.cmd, 68)
+        print(
+            f"  {C.green(f'{l.port:<6}')} {bind_s:<18} {pid_s:<8} "
+            f"{truncate(l.user, 10):<10} {age_s:<8} {rss_s:<7} {cmd_s}"
+        )
+
+
+def cmd_ports(_args: argparse.Namespace) -> int:
+    procs = get_processes()
+    listeners = get_listening_ports(procs)
+    render_ports(listeners)
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    procs = get_processes()
+    listeners = get_listening_ports(procs)
+    me = current_user()
+    protected = ancestor_pids()
+
+    render_ports(listeners)
+
+    containers, docker_err = get_docker_containers()
+    if containers or docker_err:
+        print()
+        print_header("Running Docker Containers")
+        if docker_err:
+            print(f"  {C.yellow('unavailable')}: {docker_err}")
+        else:
+            print(
+                C.dim(f"  {'NAME':<26} {'STATUS':<10} {'RESTART':<16} {'PORTS':<24} IMAGE")
+            )
+            for c in containers:
+                ports_s = truncate(c.ports or "-", 24)
+                print(
+                    f"  {C.green(truncate(c.name, 26)):<26} {c.status:<10} "
+                    f"{c.restart_policy:<16} {ports_s:<24} {truncate(c.image, 36)}"
+                )
+
+    if IS_LINUX:
+        user_units = get_systemd_units(user=True)
+        interesting_units = [u for u in user_units if is_interesting_user_unit(u, args.all)]
+        print()
+        print_header("User Systemd Services")
+        if not interesting_units:
+            print("  (no non-desktop active or failing user services)")
+        else:
+            print(C.dim(f"  {'UNIT':<34} {'ACTIVE':<12} {'SUB':<14} DESCRIPTION"))
+            for u in interesting_units:
+                state_c = C.red if u.active in {"failed", "activating"} else C.green
+                print(
+                    f"  {truncate(u.unit, 34):<34} {state_c(f'{u.active:<12}')} "
+                    f"{u.sub:<14} {truncate(u.description, 46)}"
+                )
+
+    old_procs = [
+        p
+        for p in procs.values()
+        if is_interesting_proc(p, me, args.min_age, args.all, protected)
+    ]
+    old_procs.sort(key=lambda p: (-p.elapsed, -p.rss_kb, p.pid))
+    print()
+    print_header(f"User Processes >= {format_age(args.min_age)}")
+    if not old_procs:
+        print("  (none)")
+    else:
+        print(
+            C.dim(f"  {'PID':<8} {'AGE':<9} {'RSS':<7} {'PORTS':<14} COMMAND")
+        )
+        for p in old_procs:
+            ports_s = ",".join(p.ports) if p.ports else "-"
+            print(
+                f"  {p.pid:<8} {C.yellow(f'{format_age(p.elapsed):<9}')} "
+                f"{format_rss(p.rss_kb):<7} {truncate(ports_s, 14):<14} "
+                f"{truncate(p.cmd, 74)}"
+            )
+
+    zombies = [p for p in procs.values() if p.stat.startswith("Z")]
+    if zombies:
+        print()
+        print_header("Defunct / Zombie Processes")
+        print(C.dim(f"  {'PID':<8} {'PPID':<8} {'USER':<10} {'AGE':<8} {'PARENT':<24} COMMAND"))
+        for z in sorted(zombies, key=lambda p: -p.elapsed):
+            parent = procs.get(z.ppid)
+            parent_cmd = truncate(parent.cmd, 24) if parent else "-"
+            print(
+                f"  {C.red(f'{z.pid:<8}')} {z.ppid:<8} {truncate(z.user, 10):<10} "
+                f"{format_age(z.elapsed):<8} {parent_cmd:<24} {truncate(z.cmd, 42)}"
+            )
+
+    if args.system and IS_LINUX:
+        sys_units = get_systemd_units(user=False)
+        shown = [
+            u
+            for u in sys_units
+            if (u.active in {"failed", "activating"} or u.active == "active")
+            and (args.all or not CORE_SYSTEM_SVC_RE.match(u.unit))
+        ]
+        print()
+        print_header("System Services (non-core)")
+        if not shown:
+            print("  (none)")
+        else:
+            print(C.dim(f"  {'UNIT':<36} {'ACTIVE':<12} {'SUB':<12} DESCRIPTION"))
+            for u in shown:
+                state_c = C.red if u.active in {"failed", "activating"} else C.green
+                print(
+                    f"  {truncate(u.unit, 36):<36} {state_c(f'{u.active:<12}')} "
+                    f"{u.sub:<12} {truncate(u.description, 46)}"
+                )
+
+    return 0
+
+
+@dataclass
+class SelectableItem:
+    kind: str  # "proc", "docker", "user-svc"
+    key: str
+    label: str
+
+
+def build_selectable_items(
+    procs: dict[int, ProcInfo], min_age: int, show_all: bool, protected: set[int]
+) -> list[SelectableItem]:
+    items: list[SelectableItem] = []
+    me = current_user()
+
+    if IS_LINUX:
+        for u in get_systemd_units(user=True):
+            if is_interesting_user_unit(u, show_all):
+                label = (
+                    f"[user-svc] {u.unit:<36} state={u.active}/{u.sub:<12} "
+                    f"{truncate(u.description, 44)}"
+                )
+                items.append(SelectableItem(kind="user-svc", key=u.unit, label=label))
+
+    containers, _ = get_docker_containers()
+    for c in containers:
+        ports_s = f" ports={c.ports}" if c.ports else ""
+        label = (
+            f"[docker]   {c.name:<28} {c.status} (restart={c.restart_policy}){ports_s}"
+        )
+        items.append(SelectableItem(kind="docker", key=c.name, label=label))
+
+    old_procs = [
+        p
+        for p in procs.values()
+        if is_interesting_proc(p, me, min_age, show_all, protected)
+    ]
+    old_procs.sort(key=lambda p: (-p.elapsed, -p.rss_kb, p.pid))
+    for p in old_procs:
+        ports_s = f" ports={','.join(p.ports)}" if p.ports else ""
+        label = (
+            f"[proc]     pid={p.pid:<8} age={format_age(p.elapsed):<8} "
+            f"rss={format_rss(p.rss_kb):<7}{ports_s}  {truncate(p.cmd, 68)}"
+        )
+        items.append(SelectableItem(kind="proc", key=str(p.pid), label=label))
+
+    return items
+
+
+def cmd_preview(args: argparse.Namespace) -> int:
+    line = args.line
+    m = re.match(r"^\[(proc|docker|user-svc)\]\s+(\S+)", line.strip())
+    if not m:
+        print(line)
+        return 0
+    kind, ident = m.group(1), m.group(2)
+    if kind == "proc":
+        pid = int(ident.split("=", 1)[1])
+        _, out, _ = run_cmd(["ps", "-p", str(pid), "-o", "pid,ppid,user,lstart,rss,stat,args"])
+        print(out.strip())
+        if IS_LINUX:
+            try:
+                cwd = os.path.realpath(f"/proc/{pid}/cwd")
+                print(f"\ncwd: {cwd}")
+            except OSError:
+                pass
+        _, kids, _ = run_cmd(["ps", "--ppid", str(pid), "-o", "pid,stat,rss,args"])
+        if kids.strip():
+            print(f"\nchildren:\n{kids.strip()}")
+    elif kind == "docker":
+        _, out, _ = run_cmd(
+            [
+                "docker",
+                "inspect",
+                "--format",
+                "Name: {{.Name}}\nImage: {{.Config.Image}}\nStatus: {{.State.Status}}\n"
+                "Started: {{.State.StartedAt}}\nRestart: {{.HostConfig.RestartPolicy.Name}}\n"
+                "Cmd: {{.Config.Cmd}}",
+                ident,
+            ]
+        )
+        print(out.strip())
+    elif kind == "user-svc":
+        _, out, _ = run_cmd(["systemctl", "--user", "status", ident, "--no-pager"])
+        print("\n".join(out.splitlines()[:20]))
+    return 0
+
+
+def select_items_interactive(items: list[SelectableItem]) -> list[SelectableItem]:
+    if shutil.which("fzf") and sys.stdin.isatty() and sys.stdout.isatty():
+        script_path = os.path.realpath(__file__)
+        preview_cmd = f"{shlex.quote(sys.executable)} {shlex.quote(script_path)} _preview {{}}"
+        payload = "\n".join(f"{idx}\t{it.label}" for idx, it in enumerate(items))
+        res = subprocess.run(
+            [
+                "fzf",
+                "--multi",
+                "--with-nth=2..",
+                "--delimiter=\t",
+                "--header=TAB: mark multiple | ENTER: confirm selection | ESC: cancel",
+                "--preview",
+                preview_cmd,
+                "--preview-window=down:40%:wrap",
+            ],
+            input=payload,
+            stdout=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0 or not res.stdout.strip():
+            return []
+        chosen: list[SelectableItem] = []
+        for line in res.stdout.splitlines():
+            idx_s = line.split("\t", 1)[0]
+            if idx_s.isdigit():
+                chosen.append(items[int(idx_s)])
+        return chosen
+
+    for idx, it in enumerate(items, start=1):
+        print(f"  {idx:>2}) {it.label}")
+    if not sys.stdin.isatty():
+        print("Non-interactive terminal and no fzf; re-run interactively.", file=sys.stderr)
+        return []
+    try:
+        raw = input("\nSelect numbers (e.g. 1,3,5) or q to quit: ").strip()
+    except EOFError:
+        return []
+    if not raw or raw.lower() in {"q", "quit"}:
+        return []
+    chosen = []
+    seen: set[int] = set()
+    for tok in re.split(r"[\s,]+", raw):
+        if not tok.isdigit():
+            print(f"Skipping invalid selection: {tok}", file=sys.stderr)
+            continue
+        num = int(tok)
+        if 1 <= num <= len(items) and num not in seen:
+            seen.add(num)
+            chosen.append(items[num - 1])
+    return chosen
+
+
+def stop_proc(pid: int, force: bool, dry_run: bool, protected: set[int]) -> bool:
+    if pid in protected or pid <= 1:
+        print(C.red(f"Refusing to kill protected PID {pid}"))
+        return False
+    if dry_run:
+        print(f"[dry-run] kill -TERM {pid}")
+        return True
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        print(f"PID {pid} already exited")
+        return True
+    except PermissionError as exc:
+        print(C.red(f"Permission denied killing PID {pid}: {exc}"))
+        return False
+
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            print(C.green(f"Stopped PID {pid}"))
+            return True
+        time.sleep(0.15)
+
+    if force:
+        try:
+            os.kill(pid, signal.SIGKILL)
+            print(C.yellow(f"Force-killed (SIGKILL) PID {pid}"))
+            return True
+        except ProcessLookupError:
+            print(C.green(f"Stopped PID {pid}"))
+            return True
+        except OSError as exc:
+            print(C.red(f"Failed SIGKILL on PID {pid}: {exc}"))
+            return False
+
+    print(C.yellow(f"PID {pid} still alive after SIGTERM (re-run with --force to SIGKILL)"))
+    return False
+
+
+def stop_docker(name: str, disable: bool, dry_run: bool) -> bool:
+    if disable:
+        if dry_run:
+            print(f"[dry-run] docker update --restart=no {name}")
+        else:
+            rc, _, err = run_cmd(["docker", "update", "--restart=no", name], timeout=10.0)
+            if rc != 0:
+                print(C.red(f"docker update failed for {name}: {err.strip()}"))
+                return False
+    if dry_run:
+        print(f"[dry-run] docker stop {name}")
+        return True
+    rc, _, err = run_cmd(["docker", "stop", name], timeout=20.0)
+    if rc != 0:
+        print(C.red(f"docker stop failed for {name}: {err.strip()}"))
+        return False
+    action = "Stopped + disabled restart" if disable else "Stopped"
+    print(C.green(f"{action} container {name}"))
+    return True
+
+
+def stop_user_svc(unit: str, disable: bool, dry_run: bool) -> bool:
+    cmd = ["systemctl", "--user", "disable" if disable else "stop"]
+    if disable:
+        cmd.append("--now")
+    cmd.append(unit)
+    if dry_run:
+        print(f"[dry-run] {' '.join(cmd)}")
+        return True
+    rc, _, err = run_cmd(cmd, timeout=10.0)
+    if rc != 0:
+        print(C.red(f"{' '.join(cmd)} failed: {err.strip()}"))
+        return False
+    run_cmd(["systemctl", "--user", "reset-failed", unit], timeout=5.0)
+    action = "Disabled & stopped" if disable else "Stopped"
+    print(C.green(f"{action} {unit}"))
+    return True
+
+
+def cmd_stop(args: argparse.Namespace) -> int:
+    procs = get_processes()
+    get_listening_ports(procs)
+    protected = ancestor_pids()
+    items = build_selectable_items(procs, args.min_age, args.all, protected)
+    if not items:
+        print("No matching processes, containers, or user services found.")
+        return 0
+
+    chosen = select_items_interactive(items)
+    if not chosen:
+        print("No targets selected.")
+        return 0
+
+    print("\nSelected targets:")
+    for it in chosen:
+        print(f"  - {it.label}")
+
+    if not args.yes and not args.dry_run:
+        try:
+            ans = input("\nProceed? [y/N] ").strip().lower()
+        except EOFError:
+            return 1
+        if ans not in {"y", "yes"}:
+            print("Aborted.")
+            return 0
+
+    failures = 0
+    for it in chosen:
+        ok = False
+        if it.kind == "proc":
+            ok = stop_proc(int(it.key), args.force, args.dry_run, protected)
+        elif it.kind == "docker":
+            ok = stop_docker(it.key, args.disable, args.dry_run)
+        elif it.kind == "user-svc":
+            ok = stop_user_svc(it.key, args.disable, args.dry_run)
+        if not ok:
+            failures += 1
+    return 1 if failures else 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="psclean",
+        description="Inspect running services/ports/processes and interactively stop old ones.",
+    )
+    sub = parser.add_subparsers(dest="subcommand")
+
+    p_status = sub.add_parser("status", help="Show ports, Docker, user services, and old processes")
+    p_status.add_argument(
+        "--min-age",
+        type=parse_duration,
+        default=parse_duration("6h"),
+        help="Minimum process age to show (e.g. 30m, 6h, 1d, 0). Default: 6h",
+    )
+    p_status.add_argument("--all", action="store_true", help="Include desktop/session boilerplate")
+    p_status.add_argument("--system", action="store_true", help="Also list non-core system services")
+    p_status.set_defaults(func=cmd_status)
+
+    p_ports = sub.add_parser("ports", help="List listening TCP ports")
+    p_ports.set_defaults(func=cmd_ports)
+
+    p_stop = sub.add_parser(
+        "stop",
+        aliases=["clean", "kill"],
+        help="Interactively select and stop/disable old processes, containers, or user services",
+    )
+    p_stop.add_argument(
+        "--min-age",
+        type=parse_duration,
+        default=parse_duration("1h"),
+        help="Minimum process age to include (e.g. 30m, 1h, 0). Default: 1h",
+    )
+    p_stop.add_argument("--all", action="store_true", help="Include desktop/session boilerplate")
+    p_stop.add_argument(
+        "--disable",
+        action="store_true",
+        help="Disable selected user services and set Docker restart=no before stopping",
+    )
+    p_stop.add_argument(
+        "--force",
+        action="store_true",
+        help="Send SIGKILL if a selected process survives SIGTERM",
+    )
+    p_stop.add_argument("--dry-run", action="store_true", help="Print actions without executing")
+    p_stop.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt")
+    p_stop.set_defaults(func=cmd_stop)
+
+    p_prev = sub.add_parser("_preview")
+    p_prev.add_argument("line")
+    p_prev.set_defaults(func=cmd_preview)
+
+    return parser
+
+
+def main(argv: Iterable[str] | None = None) -> int:
+    parser = build_parser()
+    arg_list = list(argv) if argv is not None else sys.argv[1:]
+    if not arg_list:
+        arg_list = ["status"]
+    elif arg_list[0].startswith("-") and arg_list[0] not in {"-h", "--help"}:
+        arg_list = ["status", *arg_list]
+    args = parser.parse_args(arg_list)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

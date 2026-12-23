@@ -294,6 +294,10 @@ serial() {
   fi
 }
 
+# Process & service inventory / interactive cleanup (~/.dotfiles/bin/psclean)
+alias svcs='psclean status'
+alias ports='psclean ports'
+
 # macOS-only helpers (guarded cleanly so Linux never gets broken aliases)
 if [[ "$(uname -s)" == "Darwin" ]]; then
   alias lsusb='system_profiler SPUSBDataType'

@@ -185,6 +185,7 @@ Modern CLI, Runtimes & AI
   hyperfine / shellcheck     Benchmarking / shell script linting & shfmt
   tio / serial [baud]        Auto-reconnecting USB serial console (fzf port picker)
   uv / pixi / conda          Python/Conda-forge tooling (conda lazy-loaded)
+  psclean / svcs / ports     Inspect listening ports/services and stop old processes
   lclaude / hglm53flash      Claude Code against local/Slurm vLLM gateway
 EOF
       ;;
